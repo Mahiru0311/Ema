@@ -2,7 +2,7 @@
   <img src="docs/assets/icon.png" width="128" alt="Coda 图标">
 </p>
 
-<h1 align="center">Coda</h1>
+<h1 align="center">Ema</h1>
 
 <h3 align="center">好的音乐，没有“围墙”</h3>
 
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://t.me/+pn4N_e-CBCZiMTc9">加入 Telegram 交流群</a>
+  基于 <a href="https://github.com/Wow-CaiCai/Coda">Wow-CaiCai/Coda</a> 的 fork（AGPL-3.0-or-later），只留酷狗与汽水音乐。
 </p>
 
 <p align="center">

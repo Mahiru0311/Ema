@@ -1,0 +1,48 @@
+name: iOS IPA
+
+# Phase 0: build the unsigned iOS IPA on every push so the rebrand and the
+# platform strip are verified against the real iOS target (swift build in
+# ci.yml only covers the macOS package). Same xcodebuild invocation as
+# release.yml, minus the release plumbing; the artifact is downloaded and
+# committed under releases/ by the push script.
+on:
+  push:
+    branches: [ema-phase0, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # build number = commit count
+
+      - name: Build unsigned iOS IPA
+        run: |
+          VERSION="0.1.0"
+          BUILD_NUMBER=$(git rev-list --count HEAD)
+          echo "VERSION=$VERSION BUILD_NUMBER=$BUILD_NUMBER"
+          xcodebuild -workspace ios/CodaIOS.xcworkspace -scheme CodaIOS \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/ios-dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            build
+          APP="$RUNNER_TEMP/ios-dd/Build/Products/Release-iphoneos/Ema.app"
+          mkdir -p "$RUNNER_TEMP/payload/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/payload/Payload/"
+          (cd "$RUNNER_TEMP/payload" && zip -qry "$GITHUB_WORKSPACE/Ema-iOS-$VERSION.ipa" Payload)
+          ls -lh Ema-iOS-$VERSION.ipa
+          shasum -a 256 Ema-iOS-$VERSION.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ema-iOS-0.1.0
+          path: Ema-iOS-0.1.0.ipa
+          if-no-files-found: error

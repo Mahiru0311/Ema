@@ -43,9 +43,12 @@ targets:
         ENABLE_PREVIEWS: YES
       configs:
         Debug:
-          DEVELOPMENT_TEAM: 9ZGVJ862WJ
+          # No signing team is baked in: CI builds unsigned, and the user
+          # self-signs the IPA afterwards. Fill in your own team here only
+          # if you sign from Xcode directly.
+          DEVELOPMENT_TEAM: ""
         Release:
-          DEVELOPMENT_TEAM: M2DXV97G43
+          DEVELOPMENT_TEAM: ""
   CodaIOSCoreTests:
     type: bundle.unit-test
     platform: iOS
