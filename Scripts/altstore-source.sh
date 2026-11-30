@@ -52,7 +52,7 @@ MIN_OS="$(setting IPHONEOS_DEPLOYMENT_TARGET)"
 REPO="${GITHUB_REPOSITORY:-$REPO}"
 RELEASE_BASE="https://github.com/$REPO/releases/download/v$VERSION"
 ICON_URL="https://raw.githubusercontent.com/$REPO/main/docs/assets/icon.png"
-TINT="#EC4949" # Theme.accent — Sources/Coda/DesignSystem/Theme.swift
+TINT="#7C5CFF" # Theme.accent — Sources/Coda/DesignSystem/Theme.swift
 SIZE="$(wc -c < "$IPA" | tr -d '[:space:]')"
 DATE="$(date -u +%Y-%m-%d)"
 
@@ -82,20 +82,20 @@ NOTES_JSON="$(
 
 cat <<JSON
 {
-  "name": "Coda",
-  "subtitle": "多平台原生音乐客户端 · Native music client",
-  "description": "Coda 是独立维护的原生音乐客户端，支持网易云音乐、QQ 音乐、酷狗音乐与汽水音乐，各平台能力不同。iOS IPA 未签名，需通过适用的侧载签名工具安装。\n\nAn independently maintained native music client for NetEase Cloud Music, QQ Music, KuGou and Qishui. Service capabilities vary. The iOS IPA requires signing before installation.",
+  "name": "Ema",
+  "subtitle": "酷狗音乐与汽水音乐 · Native music client",
+  "description": "Ema 是基于 Coda 的原生音乐客户端，支持酷狗音乐与汽水音乐（抖音收藏同步）。iOS IPA 未签名，需通过适用的侧载签名工具安装。\n\nA native music client based on Coda, for KuGou and Qishui (Douyin favorites sync). The iOS IPA requires signing before installation.",
   "iconURL": "$ICON_URL",
   "website": "https://github.com/$REPO",
   "tintColor": "$TINT",
   "featuredApps": ["$BUNDLE_ID"],
   "apps": [
     {
-      "name": "Coda",
+      "name": "Ema",
       "bundleIdentifier": "$BUNDLE_ID",
       "developerName": "$DEVELOPER_NAME",
-      "subtitle": "多平台原生音乐客户端 · Native music client",
-      "localizedDescription": "原生播放、歌词、歌单与多平台账号管理，各音乐服务支持的功能不同。安装前需对 IPA 签名。\n\nNative playback, lyrics, playlists and multi-provider account management. Sign the IPA with an applicable sideloading tool before installation.",
+      "subtitle": "酷狗音乐与汽水音乐 · Native music client",
+      "localizedDescription": "原生播放、歌词、歌单与酷狗、汽水账号管理。安装前需对 IPA 签名。\n\nNative playback, lyrics, playlists and KuGou/Qishui account management. Sign the IPA with an applicable sideloading tool before installation.",
       "iconURL": "$ICON_URL",
       "tintColor": "$TINT",
       "category": "entertainment",

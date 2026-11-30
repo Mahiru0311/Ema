@@ -39,7 +39,7 @@ let package = Package(
     defaultLocalization: "zh-Hans",
     platforms: [.macOS("15.0"), .iOS("16.0")],
     products: [
-        .executable(name: "Coda", targets: ["CodaLauncher"]),
+        .executable(name: "Ema", targets: ["CodaLauncher"]),
         .library(name: "CodaCore", targets: ["CodaCore"]),
     ],
     dependencies: [
