@@ -10,7 +10,7 @@ private func md5Hex(_ text: String) -> String {
 
 private func song(hash: String, mix: String? = nil, albumAudio: String? = nil) -> ProviderSong {
     ProviderSong(id: 1, name: "n", artists: "a", album: "", coverURL: nil, duration: 1, source: .kugou,
-                 qqMid: nil, qqMediaMid: nil, qqAlbumMID: nil, qqArtistReferences: nil, kugouHash: hash,
+                 kugouHash: hash,
                  kugouAlbumAudioId: albumAudio, kugouMixSongID: mix, kugouAlbumId: nil, kugouQualityHashes: nil,
                  kugouCloud: nil, qishui: nil)
 }
