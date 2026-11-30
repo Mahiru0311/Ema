@@ -324,6 +324,7 @@ final class AccountStore: ObservableObject {
         }
         DownloadManager.shared.activate(accountScope: offlineScope)
     }
+}
 
 // MARK: - Toasts
 

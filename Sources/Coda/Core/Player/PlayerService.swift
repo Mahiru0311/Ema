@@ -854,8 +854,7 @@ final class PlayerService: ObservableObject {
                 external = resolved
             } else {
                 // preferredPlaybackQuality already resolves alwaysHighest to the top tier.
-                let level = alwaysHighest ? settings.preferredPlaybackQuality.rawValue : settings.audioQuality.rawValue
-                let data = try await PlatformMusicAPI.shared.songURLs(ids: [track.id], level: level).first
+                let data = try await PlatformMusicAPI.shared.songURLs(ids: [track.id], level: alwaysHighest ? settings.preferredPlaybackQuality.rawValue : settings.audioQuality.rawValue).first
                 guard !Task.isCancelled, generation == resolveGeneration,
                       currentTrack?.id == track.id, scope == offlineAccountScope else { return }
                 guard let data, let address = data.url,
