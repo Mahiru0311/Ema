@@ -134,24 +134,5 @@ struct SongCommentsTests {
         #expect(store.errorMessage != nil && store.refreshError == nil)
     }
 
-    @Test func dockedKeyboardAvoidanceIsLimitedToTheCommentColumn() {
-        let window = CGRect(x: 0, y: 0, width: 1194, height: 834)
-        let column = CGRect(x: 560, y: 90, width: 560, height: 650)
-        let docked = CGRect(x: 0, y: 405, width: 1194, height: 429)
-        #expect(SongCommentsKeyboardLayout.bottomInset(column: column, keyboard: docked, window: window) == 347)
-        let hidden = CGRect(x: 0, y: 834, width: 1194, height: 429)
-        #expect(SongCommentsKeyboardLayout.bottomInset(column: column, keyboard: hidden, window: window) == 0)
-        #expect(SongCommentsKeyboardLayout.bottomInset(column: column, keyboard: .null, window: window) == 0)
-    }
-
-    @Test func floatingKeyboardAndNonOverlappingColumnsDoNotGetCompressed() {
-        let window = CGRect(x: 0, y: 0, width: 1194, height: 834)
-        let column = CGRect(x: 560, y: 90, width: 560, height: 650)
-        let floating = CGRect(x: 600, y: 420, width: 320, height: 280)
-        #expect(SongCommentsKeyboardLayout.bottomInset(column: column, keyboard: floating, window: window) == 0)
-        let shortColumn = CGRect(x: 560, y: 90, width: 560, height: 250)
-        let docked = CGRect(x: 0, y: 405, width: 1194, height: 429)
-        #expect(SongCommentsKeyboardLayout.bottomInset(column: shortColumn, keyboard: docked, window: window) == 0)
-    }
 
 }

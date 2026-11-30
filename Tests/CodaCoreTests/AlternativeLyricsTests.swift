@@ -24,6 +24,15 @@ import Testing
         #expect(lyrics.lines[1].time == 12)
     }
 
+    private func languageTag(_ rows: [Any]) throws -> String {
+        let content: [[String: Any]] = [
+            ["type": 0, "lyricContent": [["pronunciation"]]],
+            ["type": 1, "lyricContent": rows]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: ["content": content])
+        return "[language:\(data.base64EncodedString())]"
+    }
+
     @Test func attachesKugouTranslationsToWordTimedLyrics() throws {
         let tag = try languageTag([["你好世界"], ["再次见面"]])
         let response = try AlternativeLyricsAPI.parseKRC(tag + "\n[10000,2000]<0,500,0>Hello <500,1500,0>world\n[12000,1000]<0,1000,0>See you")

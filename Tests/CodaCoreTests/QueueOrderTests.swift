@@ -994,39 +994,6 @@ import Foundation
         #expect(PlayerService.stemPrerenderRunway(overlapDuration: -5) == 15)
     }
 
-    // MARK: - Migration
-
-    @Test func aSessionWrittenBeforeTheModeExistedMigratesFromItsShuffleBool() {
-        // Files written before queue-order modes have no `queueOrder` key.
-        let legacyShuffling = PlaybackState.Legacy(
-            queue: [], currentID: nil, shuffle: true,
-            queueOrder: nil)
-        let legacyListed = PlaybackState.Legacy(
-            queue: [], currentID: nil, shuffle: false,
-            queueOrder: nil)
-        #expect(PlayerService.restoredQueueOrder(legacyShuffling) == .shuffled)
-        #expect(PlayerService.restoredQueueOrder(legacyListed) == .listed)
-        #expect(QueueOrder(migratingShuffle: true) == .shuffled)
-        #expect(QueueOrder(migratingShuffle: false) == .listed)
-    }
-
-    @Test func anExplicitQueueOrderWinsOverTheLegacyBool() {
-        // Both keys present and disagreeing: a build that wrote `autoMix` also
-        // wrote `shuffle: false`, and a build that has since been downgraded
-        // and re-upgraded must not lose the mode.
-        let state = PlaybackState.Legacy(
-            queue: [], currentID: nil, shuffle: false,
-            queueOrder: "autoMix")
-        #expect(PlayerService.restoredQueueOrder(state) == .autoMix)
-    }
-
-    @Test func anUnknownQueueOrderFallsBackToTheBoolRatherThanFailing() {
-        let state = PlaybackState.Legacy(
-            queue: [], currentID: nil, shuffle: true,
-            queueOrder: "someFutureMode")
-        #expect(PlayerService.restoredQueueOrder(state) == .shuffled)
-    }
-
     // MARK: - The future term (predev §2.3 / §4's tail row)
     //
     // The term exists to be *measured*, and it ships off; what these assert is

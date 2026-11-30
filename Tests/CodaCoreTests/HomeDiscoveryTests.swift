@@ -20,12 +20,12 @@ struct HomeDiscoveryTests {
         let song = try track(8)
         let model = HomeDiscoveryModel(fetchHome: { _ in [.playlists: .playlists([])] },
                                        fetchPlaylists: { _ in Issue.record("Server module should win"); return [] },
-                                       availableSlots: { [.playlists, .trending, .regional] },
                                        fetchSongs: { area in
             calls.append(area)
             if fail { throw URLError(.notConnectedToInternet) }
             return [song]
-        })
+        },
+                                       availableSlots: { [.playlists, .trending, .regional] })
         let now = Date()
         await model.load(loggedIn: false, now: now)
         #expect(Set(calls) == Set([0, 7, 96, 8, 16]))

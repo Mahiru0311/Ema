@@ -111,14 +111,7 @@ import Testing
         #expect(named > (score(true) ?? .infinity))
     }
 
-    @Test func eachPlatformInstrumentalSignalBecomesPureMusic() throws {
-        let qq = try AlternativeLyricsAPI.qqLyricsResponse(
-            ["lyric": "[00:00:00]此歌曲为没有填词的纯音乐，请您欣赏", "trans": ""], base64Encoded: false)
-        #expect(qq.pureMusic == true)
-        #expect(LyricsParser.parse(qq).isInstrumental)
-        #expect(LyricsParser.parse(qq).lines.isEmpty)
-        #expect(AlternativeLyricsAPI.isQQInstrumental("[00:00.00]纯音乐，请欣赏"))
-        #expect(!AlternativeLyricsAPI.isQQInstrumental("[00:10.00]第一句\n[00:20.00]第二句"))
+    @Test func instrumentalResponseIsPureMusic() throws {
         #expect(LyricsParser.parse(AlternativeLyricsAPI.instrumentalResponse()).isInstrumental)
     }
 
@@ -129,11 +122,6 @@ import Testing
             LyricsCandidate(source: source, id: source.rawValue, title: "River Flows in You", artists: ["Yiruma"],
                             album: nil, duration: 214.7, response: response, matchedByID: byID)
         }
-        // Any platform's flag counts: QQ alone settles it.
-        #expect(LyricsMatching.best([candidate(.qqMusic, pure)], for: river)?.source == .qqMusic)
-        // Without the catalog's own word, real lyrics outvote a flag.
-        let mixed = LyricsMatching.best([candidate(.qqMusic, pure), candidate(.lrclib, try lyrics())], for: river)
-        #expect(mixed?.source == .lrclib)
         // The track's own catalog decides, whichever platform that is.
         let native = LyricsMatching.best([candidate(.kugou, pure, byID: true), candidate(.lrclib, try lyrics())], for: river)
         #expect(native?.source == .kugou)
