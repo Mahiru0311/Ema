@@ -2937,8 +2937,6 @@ final class KugouMusicAPI {
                 coverURL: coverURL,
                 duration: song.duration,
                 source: song.source,
-                qqMid: song.qqMid,
-                qqMediaMid: song.qqMediaMid,
                 kugouHash: song.kugouHash,
                 kugouAlbumAudioId: song.kugouAlbumAudioId,
                 kugouMixSongID: song.kugouMixSongID,

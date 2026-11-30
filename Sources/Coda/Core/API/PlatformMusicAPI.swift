@@ -697,7 +697,7 @@ extension PlatformMusicAPI {
         return (artist.name, try tracks(page.items.compactMap(QishuiMusicAPI.song)), page.hasMore)
     }
 
-    func artistAlbums(id: Int, limit: Int, offset: Int) async throws -> ArtistAlbumsResponse {
+    func artistAlbums(id: Int, limit: Int = 100, offset: Int = 0) async throws -> ArtistAlbumsResponse {
         guard provider.supports(.artistAlbums) else { throw MusicProviderError.unsupported }
         guard let artist = catalog.artists[id], source(artist.source) == provider else { throw MusicProviderError.missingTrack }
         let ticket = MusicProviderContext.shared.ticket
