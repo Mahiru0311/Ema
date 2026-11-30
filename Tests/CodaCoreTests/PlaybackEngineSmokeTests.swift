@@ -981,7 +981,7 @@ struct PlaybackEngineSmokeTests {
                 var deckB: PlaybackEngine.DeckEffectSnapshot?
             }
 
-            let result = await withWatchdog("style-\(testCase.name)", timeout: 45) { () -> Outcome in
+            let result = await withWatchdog("style-\(testCase.name)", timeout: 120) { () -> Outcome in
                 var o = Outcome()
                 let engine = PlaybackEngine()
                 let log = EventLog(engine)
@@ -993,8 +993,10 @@ struct PlaybackEngineSmokeTests {
                 engine.scheduleTransition(testCase.planned, from: .a, to: .b)
 
                 // Sample deck A at 20 Hz until the overlap is over, looking for
-                // the style's fingerprint.
-                let deadline = Date().addingTimeInterval(12)
+                // the style's fingerprint. The engine renders ~10x slower than
+                // real time on a loaded Intel runner, so the 2s overlap alone
+                // can take 20s+ of wall time to play through.
+                let deadline = Date().addingTimeInterval(60)
                 while Date() < deadline {
                     if testCase.evidence(engine.effectSnapshot(of: .a)) { o.evidenceSeen = true }
                     if log.contains({

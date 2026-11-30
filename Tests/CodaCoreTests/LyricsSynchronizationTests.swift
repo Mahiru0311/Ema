@@ -161,11 +161,12 @@ import Testing
         let parsed = ParsedLyrics(lines: [LyricLine(id: 0, time: 0.03, text: "第一句"),
                                           LyricLine(id: 1, time: 2.0, text: "第二句")])
         let cursor = LyricsCursor()
-        cursor.synchronize(lyrics: parsed, at: 0, playing: true)
-        // No sleep here: while playing, the clock advances in wall time, so
-        // on a loaded runner the 100ms sleep could outlast the 2.0s line and
-        // the transition would correctly already have fired. The pause below
-        // is where the projected clock is actually checked.
+        // Start inside line 0 (0.03s) rather than at 0: at 0 no line has
+        // started, so activeIndex is nil until the transition task fires —
+        // and on a loaded runner that task can wake after the 2.0s line,
+        // skipping 0 entirely. The pause below is the part this test is
+        // really about (the clock frozen while paused); it is unchanged.
+        cursor.synchronize(lyrics: parsed, at: 0.1, playing: true)
         #expect(cursor.activeIndex == 0)
         cursor.synchronize(lyrics: parsed, at: 0.1, playing: false)
         try await Task.sleep(for: .milliseconds(250))
