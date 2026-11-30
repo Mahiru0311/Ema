@@ -101,23 +101,23 @@ struct PlaybackQueuePlanTests {
     @Test func offlineScanSkipsMissingAndOtherAccountAssetsButTakesTheCache() async throws {
         let fixture = try OfflineAudioFixture(), store = fixture.store()
         defer { try? FileManager.default.removeItem(at: store.directory) }
-        func descriptor(_ id: Int, scope: String = "a") -> OfflineAudioDescriptor {
+        func descriptor(_ id: Int, scope: String = "kugou:a") -> OfflineAudioDescriptor {
             .init(identity: .init(accountScope: scope, trackID: id, source: "kugou", quality: "exhigh", format: .mp3,
                                  contentMD5: fixture.descriptor.identity.contentMD5), byteCount: fixture.descriptor.byteCount, duration: 3)
         }
-        try await store.importFixture(fixture.data, descriptor: descriptor(4, scope: "b"))
-        try await store.importFixture(fixture.data, descriptor: descriptor(5))
-        let queue = try (1...5).map { try queueTrack($0) }
+        try await store.importFixture(fixture.data, descriptor: descriptor(-4, scope: "kugou:b"))
+        try await store.importFixture(fixture.data, descriptor: descriptor(-5))
+        let queue = try (1...5).map { try queueTrack(-$0) }
         let candidates = PlaybackQueuePlan.next(queue: queue, currentIndex: 0, inserted: [], fm: [], isFM: false, repeatAll: false)
-        let found = try #require(try await OfflineQueueSelector.firstAvailable(candidates, scope: "a", quality: "exhigh", store: store) { _ in false })
-        #expect(found.candidate.track.id == 5 && found.skipped == 3)
+        let found = try #require(try await OfflineQueueSelector.firstAvailable(candidates, scope: "kugou:a", quality: "exhigh", store: store) { _ in false })
+        #expect(found.candidate.track.id == -5 && found.skipped == 3)
         #expect(found.lease != nil)
-        #expect(queue.map(\.id) == [1, 2, 3, 4, 5])
+        #expect(queue.map(\.id) == [-1, -2, -3, -4, -5])
         if let lease = found.lease { try await store.release(lease) }
         // The song cache answers for a song no account downloaded.
-        let cached = try #require(try await OfflineQueueSelector.firstAvailable(candidates, scope: "c", quality: "exhigh", store: store) { $0 == 3 })
-        #expect(cached.candidate.track.id == 3 && cached.lease == nil && cached.skipped == 1)
-        #expect(try await OfflineQueueSelector.firstAvailable(candidates, scope: "c", quality: "exhigh", store: store) { _ in false } == nil)
+        let cached = try #require(try await OfflineQueueSelector.firstAvailable(candidates, scope: "kugou:c", quality: "exhigh", store: store) { $0 == -3 })
+        #expect(cached.candidate.track.id == -3 && cached.lease == nil && cached.skipped == 1)
+        #expect(try await OfflineQueueSelector.firstAvailable(candidates, scope: "kugou:c", quality: "exhigh", store: store) { _ in false } == nil)
     }
 }
 

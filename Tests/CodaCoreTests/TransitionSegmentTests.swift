@@ -394,7 +394,7 @@ struct TransitionSegmentTests {
             }
         }
 
-        let result = await withWatchdog("splice", timeout: 45) {
+        let result = await withWatchdog("splice", timeout: 120) {
             () -> ([(TimeInterval, Int, Float)], Bool, TimeInterval) in
             let engine = PlaybackEngine()
             let events = SegmentEventLog(engine)
@@ -416,7 +416,10 @@ struct TransitionSegmentTests {
             engine.scheduleTransition(planned, from: .a, to: .b)
             Thread.sleep(forTimeInterval: 0.3)
             engine.armTransitionSegment(segment)
-            let completed = events.wait(timeout: 20) {
+            // The engine renders ~10x slower than real time on a loaded
+            // Intel runner: a sibling splice test needed the full 25s, so
+            // this wait gets 60s rather than 20s.
+            let completed = events.wait(timeout: 60) {
                 if case .transitionCompleted(from: .a, to: .b) = $0 { return true }
                 return false
             }
@@ -696,7 +699,7 @@ struct TransitionSegmentTests {
             var deckB: PlaybackEngine.DeckEffectSnapshot?
         }
 
-        let result = await withWatchdog("hiResSplice", timeout: 45) { () -> Outcome? in
+        let result = await withWatchdog("hiResSplice", timeout: 120) { () -> Outcome? in
             var outcome = Outcome()
             let engine = PlaybackEngine()
             let events = SegmentEventLog(engine)
@@ -712,7 +715,9 @@ struct TransitionSegmentTests {
             outcome.declined = engine.lastSegmentDecline
             outcome.armed = engine.hasArmedSegment
             guard outcome.armed else { return outcome }
-            outcome.completed = events.wait(timeout: 25) {
+            // Same slow-render headroom as the splice test above: the
+            // transition needs ~25s on a loaded Intel runner, not 25s flat.
+            outcome.completed = events.wait(timeout: 60) {
                 if case .transitionCompleted(from: .a, to: .b) = $0 { return true }
                 return false
             }

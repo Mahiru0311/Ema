@@ -101,7 +101,11 @@ struct CustomSourceTests {
         """
         let store = CustomSourceStore(fileURL: file)
         try await store.importScript(Data(script.utf8), fileName: "x.js")
-        let query = UnblockQuery(origin: .kugou, title: "歌", artists: ["人"], album: "", durationMS: 1000)
+        var query = UnblockQuery(origin: .kugou, title: "歌", artists: ["人"], album: "", durationMS: 1000)
+        // Give the query its own Kugou hash so musicInfo never has to search
+        // the network for one: the script's rejection is what this test is
+        // about, and a failed search used to mask it as "no match".
+        query.kugouHash = "fixture-hash"
         do {
             _ = try await CustomUnblockSource().resolve(query, quality: .exhigh, store: store)
             Issue.record("expected a failure")

@@ -257,8 +257,8 @@ struct DownloadManagerTests {
         #expect(h.manager.isReady && h.manager.errorMessage == nil)
         try h.transport.finish(h.transport.started[0])
         try await waitForDownload { h.manager.isDownloaded(trackID: -1) }
-        #expect(h.manager.jobsByTrackID[1]?.status == .complete)
-        #expect(h.manager.pendingJobsByTrackID[1] == nil)
+        #expect(h.manager.jobsByTrackID[-1]?.status == .complete)
+        #expect(h.manager.pendingJobsByTrackID[-1] == nil)
         await h.manager.deleteLocalAudio(trackID: -1)
         #expect(!h.manager.isDownloaded(trackID: -1) && h.manager.offlineTracksByID[-1] == nil)
         h.manager.activate(accountScope: "another")
@@ -555,7 +555,7 @@ struct DownloadManagerTests {
             try JSONDecoder().decode(Track.self, from: Data("{\"id\":\(-id),\"name\":\"Track \(id)\",\"dt\":3000}".utf8))
         }
         var descriptors: [OfflineAudioDescriptor] = []
-        for (track, scope) in tracks.prefix(3).map({ ($0, "test-account") }) + [(tracks[0], "kugou:other-account")] {
+        for (track, scope) in tracks.prefix(3).map({ ($0, "kugou:test-account") }) + [(tracks[0], "kugou:other-account")] {
             let resource = try await DownloadHarness.resolve(track: track, quality: "exhigh", scope: scope)
             descriptors.append(resource.descriptor)
             let input = h.root.appendingPathComponent("input.mp3")
@@ -581,7 +581,7 @@ struct DownloadManagerTests {
         // be downloaded again; one with nothing left stops claiming a page.
         #expect(h.manager.collections.first { $0.id == "playlist:a" }?.tracks.map(\.id) == [-1, -2, -3])
         #expect(h.manager.collections.first { $0.id == "playlist:b" } == nil)
-        #expect(h.manager.jobs.filter { [1, 2].contains($0.track.id) }.isEmpty)
+        #expect(h.manager.jobs.filter { [-1, -2].contains($0.track.id) }.isEmpty)
         #expect(try await h.store.record(id: descriptors[1].identity.id) == nil)
         #expect(try await h.store.availableRecords(accountScope: "kugou:other-account").count == 1)
         #expect(try Data(contentsOf: playing.url) == h.fixture.data)
@@ -629,7 +629,7 @@ struct DownloadManagerTests {
         #expect(h.manager.collections.map(\.id) == ["playlist:queued"])
         let saved = try await h.persistence.load()
         #expect(saved.collections.map(\.id) == ["playlist:queued", "album:9"])
-        #expect(saved.collections.map(\.accountScope) == ["test-account", "kugou:other-account"])
+        #expect(saved.collections.map(\.accountScope) == ["kugou:test-account", "kugou:other-account"])
     }
 
     @Test func removingDownloadWithoutACatalogJobStillRemovesItsAudio() async throws {
@@ -1008,7 +1008,7 @@ struct DownloadManagerTests {
         try await h.store.release(played)
         await h.manager.refreshLibrary()
         #expect(h.manager.localTracks(for: .playlist(id: 9, name: "Saved")).map(\.id) == [-2, -1])
-        #expect(h.manager.localTracks(for: .playlist(id: 99, name: "Liked"), likedTrackIDs: [2]).map(\.id) == [2])
+        #expect(h.manager.localTracks(for: .playlist(id: 99, name: "Liked"), likedTrackIDs: [-2]).map(\.id) == [-2])
         #expect(h.manager.localTracks(for: .album(id: 50, name: "Album")).map(\.id) == [-2, -1])
         #expect(Set(h.manager.localTracks(for: .artist(id: 100, name: "Artist")).map(\.id)) == [-1, -3])
         #expect(h.manager.localTracks(for: .cloud).map(\.id) == [-3])
@@ -1023,7 +1023,7 @@ struct DownloadManagerTests {
         let gate = DownloadRestoreGate()
         var blockNextRead = false
         let h = try DownloadHarness(metadataReader: { id, _ in
-            if id == 1, blockNextRead { blockNextRead = false; await gate.wait() }
+            if id == -1, blockNextRead { blockNextRead = false; await gate.wait() }
             return nil
         })
         defer { gate.open(); h.close() }
@@ -1051,7 +1051,7 @@ struct DownloadManagerTests {
         let gate = DownloadRestoreGate()
         var blockNextRead = false
         let h = try DownloadHarness(metadataReader: { id, _ in
-            if id == 3, blockNextRead { blockNextRead = false; await gate.wait() }
+            if id == -3, blockNextRead { blockNextRead = false; await gate.wait() }
             return nil
         })
         defer { gate.open(); h.close() }
@@ -1104,20 +1104,20 @@ struct DownloadManagerTests {
         defer { h.close() }
         let names = ["Cherry", "apple", "Banana"]
         let tracks = try names.enumerated().map { index, name in
-            try JSONDecoder().decode(Track.self, from: Data("{\"id\":\(index + 1),\"name\":\"\(name)\",\"dt\":3000}".utf8))
+            try JSONDecoder().decode(Track.self, from: Data("{\"id\":\(-(index + 1)),\"name\":\"\(name)\",\"dt\":3000}".utf8))
         }
         await h.manager.enqueue(tracks: tracks, owner: "playlist:sorted", name: "Sorted", quality: "exhigh", allowsMetered: false)
         try await waitForDownload { h.transport.started.count == 2 }
         func transfer(_ trackID: Int) throws -> FakeDownloadTransport.Started {
             try #require(h.transport.started.first { $0.resource.descriptor.identity.trackID == trackID })
         }
-        try h.transport.finish(try transfer(2))
+        try h.transport.finish(try transfer(-2))
         try await waitForDownload { h.transport.started.count == 3 && h.manager.offlineTracks.count == 1 }
-        try h.transport.finish(try transfer(1))
-        try h.transport.finish(try transfer(3))
+        try h.transport.finish(try transfer(-1))
+        try h.transport.finish(try transfer(-3))
         try await waitForDownload { h.manager.offlineTracks.count == 3 }
         // A rescan per finished song would read every earlier song again.
-        #expect(reads == [2, 1, 3])
+        #expect(reads == [-2, -1, -3])
         #expect(h.manager.offlineTracks.map(\.track.name) == ["apple", "Banana", "Cherry"])
         let incremental = h.manager.offlineTracks
         await h.manager.refreshLibrary()

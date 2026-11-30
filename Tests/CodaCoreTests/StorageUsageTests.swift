@@ -6,7 +6,7 @@ import Testing
 struct StorageUsageTests {
     private func root() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("coda-storage-\(UUID())") }
 
-    private func addDownload(_ store: OfflineStore, id: Int, scope: String = "account-a") async throws -> OfflineAudioDescriptor {
+    private func addDownload(_ store: OfflineStore, id: Int, scope: String = "kugou:account-a") async throws -> OfflineAudioDescriptor {
         let fixture = try OfflineAudioFixture()
         let identity = OfflineAudioIdentity(accountScope: scope, trackID: id, source: "kugou", quality: "exhigh", format: .mp3,
                                             contentMD5: fixture.descriptor.identity.contentMD5)
@@ -49,14 +49,14 @@ struct StorageUsageTests {
         try Data(repeating: 3, count: 100_000).write(to: outside)
         try FileManager.default.createSymbolicLink(at: images.appendingPathComponent("linked-file"), withDestinationURL: outside)
         let store = OfflineStore(directory: support.appendingPathComponent("Offline"), minimumFreeBytes: 0)
-        let mine = try await addDownload(store, id: 1)
-        let theirs = try await addDownload(store, id: 2, scope: "account-b")
+        let mine = try await addDownload(store, id: -1)
+        let theirs = try await addDownload(store, id: -2, scope: "kugou:account-b")
         let files = try await store.storageFiles()
         let mineURL = try #require(files.first { $0.url.lastPathComponent.hasPrefix(mine.identity.id) && $0.url.path.contains("/audio/") }?.url)
         let theirsURL = try #require(files.first { $0.url.lastPathComponent.hasPrefix(theirs.identity.id) && $0.url.path.contains("/audio/") }?.url)
         let reader = StorageUsageReader(roots: [support, images, bundle, support], imageDirectory: images, musicCacheDirectories: [musicCache],
                                         downloadDirectory: store.directory.appendingPathComponent("downloads"), volumeURL: support)
-        let usage = await reader.read(audioFiles: files, accountScope: "account-a")
+        let usage = await reader.read(audioFiles: files, accountScope: "kugou:account-a")
         #expect(usage[.imageCache] == (try size(image)))
         #expect(usage[.musicCache] == (try size(cached)))
         #expect(usage[.downloads] == (try size(mineURL) + size(theirsURL)))
@@ -64,7 +64,7 @@ struct StorageUsageTests {
         #expect(!usage.partial)
         let simple = StorageUsageReader(roots: [support, bundle], imageDirectory: images, musicCacheDirectories: [musicCache],
                                         downloadDirectory: store.directory.appendingPathComponent("downloads"), volumeURL: support)
-        let withoutOverlap = await simple.read(audioFiles: files, accountScope: "account-a")
+        let withoutOverlap = await simple.read(audioFiles: files, accountScope: "kugou:account-a")
         #expect(usage.bytes == withoutOverlap.bytes)
     }
 

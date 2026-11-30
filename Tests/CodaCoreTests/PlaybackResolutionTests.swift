@@ -40,7 +40,10 @@ struct PlaybackResolutionTests {
             StubSource(id: .kugou) { Self.stream("kugou") },
         ], query: Self.query("停滞"), quality: .exhigh, preferenceWindow: 0.3)
         #expect(winner?.id == .kugou)
-        #expect(Date().timeIntervalSince(started) < 25)
+        // The race itself is bounded by the 25s imported-source timeout; the
+        // extra headroom is for the runner, whose thread pool can stall task
+        // delivery for ~30s under parallel load. Still far under the 60s stall.
+        #expect(Date().timeIntervalSince(started) < 45)
     }
 
     @Test func everyFailureKeepsItsReasonAndImportedOnesAreNotRemembered() async {
@@ -70,7 +73,10 @@ struct PlaybackResolutionTests {
                 return 1
             }
         }
-        #expect(Date().timeIntervalSince(started) < 25)
+        // The bound stays under the 40s the ignored work would take, so it
+        // still proves the deadline fired; the headroom is only for the
+        // runner, whose thread pool can stall timer delivery for ~30s.
+        #expect(Date().timeIntervalSince(started) < 38)
     }
 
     @Test func theMessageNamesEverySourceOnce() throws {

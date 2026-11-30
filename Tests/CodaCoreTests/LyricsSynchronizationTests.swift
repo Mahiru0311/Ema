@@ -162,7 +162,10 @@ import Testing
                                           LyricLine(id: 1, time: 2.0, text: "第二句")])
         let cursor = LyricsCursor()
         cursor.synchronize(lyrics: parsed, at: 0, playing: true)
-        try await Task.sleep(for: .milliseconds(100))
+        // No sleep here: while playing, the clock advances in wall time, so
+        // on a loaded runner the 100ms sleep could outlast the 2.0s line and
+        // the transition would correctly already have fired. The pause below
+        // is where the projected clock is actually checked.
         #expect(cursor.activeIndex == 0)
         cursor.synchronize(lyrics: parsed, at: 0.1, playing: false)
         try await Task.sleep(for: .milliseconds(250))
