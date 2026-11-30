@@ -158,7 +158,11 @@ final class AccountStore: ObservableObject {
         success = fetchedAlbums != nil && fetchedArtists != nil
         // An expired login says so; other failures keep the generic retry hint.
         let errors: [Error?] = [albumResult.failure, artistResult.failure]
-        let expired = errors.contains { if case MusicAPIError.needLogin = $0 { return true }; return false }
+        let expired = errors.contains { error in
+            guard let apiError = error as? MusicAPIError else { return false }
+            if case .needLogin = apiError { return true }
+            return false
+        }
         sublistsError = success ? nil : expired ? MusicAPIError.needLogin.localizedDescription : String(localized: "收藏加载失败，请重试")
         likedAlbums = fetchedAlbums ?? likedAlbums
         likedArtists = fetchedArtists ?? likedArtists
