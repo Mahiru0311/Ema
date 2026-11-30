@@ -54,11 +54,9 @@ struct HomeDiscoverySections: View {
         }
     }
 
-    /// Bodian's module list varies by account; hide the modules it did not send.
     private var visibleSlots: [HomeDiscoverySlot] {
         account.provider.homeDiscoverySlots.filter { slot in
             guard slot.showsSongRows == songRows else { return false }
-            guard account.provider == .bodian, !model.loadingSlots.contains(slot), !model.failedSlots.contains(slot) else { return true }
             if !account.isLoggedIn, slot.requiresLogin(on: account.provider) { return true }
             return model.contents[slot].map { !$0.isEmpty } ?? false
         }
@@ -97,13 +95,9 @@ struct HomeDiscoverySections: View {
 
     private func play(_ playlist: PlaylistSummary) async {
         do {
-            let detail = try await NeteaseAPI.playlistDetail(id: playlist.id)
-            var tracks = detail.playlist.tracks
-            if tracks.isEmpty {
-                tracks = try await NeteaseAPI.songDetails(ids: Array(detail.playlist.trackIds.prefix(500).map(\.id))).songs
-            }
+            let detail = try await PlatformMusicAPI.shared.playlistDetail(id: playlist.id)
             guard !Task.isCancelled else { return }
-            PlayerService.shared.play(tracks: tracks, source: .playlist(playlist.id),
+            PlayerService.shared.play(tracks: detail.playlist.tracks, source: .playlist(playlist.id),
                                       context: .playlist(id: playlist.id, name: playlist.name))
         } catch {
             ToastCenter.shared.show(error.localizedDescription)

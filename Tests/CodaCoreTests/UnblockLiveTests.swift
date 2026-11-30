@@ -7,13 +7,12 @@ import Testing
 struct UnblockLiveTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CODA_UNBLOCK_LIVE"] == "1"))
     func eachSourceFindsACommonSong() async throws {
-        let hits = try await QQMusicAPI(authentication: QQMusicAuth(persistsSession: false))
-            .searchSongs(keyword: "后来 刘若英", limit: 5)
+        let hits = try await KugouMusicAPI().searchSongs(keyword: "后来 刘若英", limit: 5)
         let reference = try #require(hits.first { $0.name == "后来" })
         let query = UnblockQuery(origin: .qishui, title: reference.name,
                                  artists: reference.artists.components(separatedBy: " / "),
                                  album: reference.album, durationMS: Int(reference.duration * 1000))
-        let sources: [any UnblockSource] = [NeteaseUnblockSource(), QQUnblockSource(), KugouUnblockSource()]
+        let sources: [any UnblockSource] = [KugouUnblockSource(), QishuiUnblockSource()]
         var found = 0
         for source in sources {
             do {
@@ -25,8 +24,8 @@ struct UnblockLiveTests {
             }
         }
         #expect(found > 0)
-        let tiers = try await NeteaseUnblockSource().qualityOptions(query)
-        print("live netease tiers=\(tiers.map(\.title))")
+        let tiers = try await KugouUnblockSource().qualityOptions(query)
+        print("live kugou tiers=\(tiers.map(\.title))")
         #expect(tiers.count > 1)
     }
 }

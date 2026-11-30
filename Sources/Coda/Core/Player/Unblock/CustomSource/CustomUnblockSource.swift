@@ -2,13 +2,13 @@ import Foundation
 
 /// The user's imported custom sources, as one unblock source. Each enabled
 /// script is tried in list order; within a script, the track's own platform
-/// goes first (with its own song ID), then NetEase, QQ Music and KuGou, whose
-/// song IDs Coda can find by search.
+/// goes first (with its own song ID), then KuGou, whose song IDs Ema can find
+/// by search.
 struct CustomUnblockSource: UnblockSource {
     let id = AudioSourceID.custom
 
-    /// Platforms Coda can supply a song ID for, in fallback order.
-    static let searchablePlatforms = ["wy", "tx", "kg"]
+    /// Platforms Ema can supply a song ID for, in fallback order.
+    static let searchablePlatforms = ["kg"]
     /// LX quality tokens from lowest to highest.
     static let tokenOrder = ["128k", "320k", "flac", "flac24bit"]
     /// Streams below this are previews or placeholders, not the track.
@@ -93,10 +93,7 @@ struct CustomUnblockSource: UnblockSource {
 
     private static func platformName(_ platform: String) -> String {
         switch platform {
-        case "wy": return MusicProvider.netease.name
-        case "tx": return MusicProvider.qq.name
         case "kg": return MusicProvider.kugou.name
-        case "kw": return String(localized: "酷我音乐")
         default: return platform
         }
     }
@@ -114,13 +111,7 @@ struct CustomUnblockSource: UnblockSource {
     // MARK: - Platforms and tiers
 
     static func platforms(for origin: MusicProvider, declared: LXScriptRuntime.Capabilities) -> [String] {
-        let own: String? = switch origin {
-        case .netease: "wy"
-        case .qq: "tx"
-        case .kugou: "kg"
-        case .bodian: "kw"
-        case .qishui: nil
-        }
+        let own: String? = origin == .kugou ? "kg" : nil
         let order = (own.map { [$0] } ?? []) + searchablePlatforms.filter { $0 != own }
         return order.filter { declared[$0] != nil }
     }
@@ -165,26 +156,6 @@ struct CustomUnblockSource: UnblockSource {
             "typeUrl": [:] as [String: Any],
         ]
         switch platform {
-        case "wy":
-            guard let id = try await NeteaseSongLookup.shared.songID(for: query) else { return nil }
-            info["songmid"] = String(id)
-        case "tx":
-            var mid = query.origin == .qq ? query.qqMid : nil
-            var mediaMid = query.origin == .qq ? query.qqMediaMid : nil
-            var songID = query.origin == .qq ? query.platformSongID : nil
-            if mid == nil {
-                let api = await UnblockSessionPool.shared.qqAPI()
-                let song = try await UnblockMatchCache.shared.song(.qq, query) {
-                    try await api.searchSongs(keyword: query.keyword, limit: 10)
-                }
-                mid = song?.qqMid
-                mediaMid = song?.qqMediaMid
-                songID = song?.id
-            }
-            guard let mid else { return nil }
-            info["songmid"] = mid
-            info["strMediaMid"] = mediaMid ?? mid
-            info["songId"] = songID ?? 0
         case "kg":
             var hash = query.origin == .kugou ? query.kugouHash : nil
             var albumAudioID = query.origin == .kugou ? query.kugouAlbumAudioID : nil
@@ -200,9 +171,6 @@ struct CustomUnblockSource: UnblockSource {
             info["hash"] = hash.uppercased()
             info["songmid"] = albumAudioID ?? hash.uppercased()
             info["albumAudioId"] = albumAudioID ?? ""
-        case "kw":
-            guard let id = query.kuwoID else { return nil }
-            info["songmid"] = id
         default:
             return nil
         }
@@ -269,18 +237,15 @@ struct CustomUnblockSource: UnblockSource {
     // MARK: - Latency
 
     /// A long-standing song on every platform, asked for when measuring latency.
-    static let latencyQuery: UnblockQuery = {
-        var query = UnblockQuery(origin: .netease, title: "海阔天空", artists: ["Beyond"], album: "海阔天空",
-                                 durationMS: 326_000, neteaseID: 347_230)
-        query.kuwoID = "5886682"
-        return query
-    }()
+    static let latencyQuery: UnblockQuery = UnblockQuery(origin: .kugou, title: "海阔天空",
+                                                          artists: ["Beyond"], album: "海阔天空",
+                                                          durationMS: 326_000)
 
     /// Milliseconds from asking the script for an address to the first audio
     /// bytes, on the first platform that answers. Includes the audio server
     /// because some scripts build the address without any request of their own.
     static func measureLatency(runtime: LXScriptRuntime, capabilities: LXScriptRuntime.Capabilities) async throws -> Int {
-        let platforms = (searchablePlatforms + ["kw"]).filter { capabilities[$0] != nil }
+        let platforms = searchablePlatforms.filter { capabilities[$0] != nil }
         guard !platforms.isEmpty else {
             throw UnblockMiss.noStream(String(localized: "脚本不支持可匹配的平台"))
         }

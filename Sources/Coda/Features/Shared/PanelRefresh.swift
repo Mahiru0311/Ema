@@ -45,7 +45,7 @@ private enum SkeletonLayoutUITestGate {
         guard ProcessInfo.processInfo.environment["CODA_UI_TEST_SKELETONS"] == "1" else { return false }
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
             Task { @MainActor in releasePending() }
-        }, "wow.caicai.coda.ui-tests.release-skeletons" as CFString, nil, .deliverImmediately)
+        }, "com.ema.music.ui-tests.release-skeletons" as CFString, nil, .deliverImmediately)
         return true
     }()
 
@@ -170,7 +170,7 @@ enum SidebarResources {
     // Survives unmounting the account page, unlike its local notification state.
     static private(set) var playbackRevision = UUID()
     static let recents = PanelResource<[RecentSongPlayRecord]>([])
-    static let cloud = PanelResource<NeteaseAPI.CloudResponse?>(nil)
+    static let cloud = PanelResource<CloudResponse?>(nil)
     static let daily = PanelResource<[Track]>([])
 
     static func resetAccount() { recents.reset(); cloud.reset(); daily.reset() }

@@ -69,7 +69,7 @@ enum LyricsSidecar {
         // re-cached.)
         guard !FileManager.default.fileExists(
             atPath: Audition.Lyrics.sidecarURL(for: audio).path) else { return }
-        guard let response = try? await NeteaseAPI.lyric(id: trackID) else { return }
+        guard let response = try? await PlatformMusicAPI.shared.lyric(id: trackID) else { return }
         write(response.lrc?.lyric, for: audio)
     }
 }

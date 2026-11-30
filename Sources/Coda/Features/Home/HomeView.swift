@@ -5,9 +5,9 @@ enum HomeLayout {
     static let sectionSpacing = Theme.Spacing.discoverySection
     static let headerSpacing = Theme.Spacing.component
     static let headerHeight: CGFloat = 44
-    /// Every home cover shelf matches the radar cards in the first row, on all platforms.
+    /// Every home cover shelf matches the feature cards in the first row, on all platforms.
     static let coverSize: CGFloat = Theme.Layout.cardSize
-    /// Covers share the radar cards' continuous corner radius.
+    /// Covers share the feature cards' continuous corner radius.
     static let coverCornerRadius: CGFloat = Theme.Radius.cover
 }
 
@@ -22,26 +22,18 @@ final class HomeViewModel: ObservableObject {
         case error(String)
     }
 
-    typealias RadarPlaylist = NeteaseAPI.RadarPlaylist
     typealias ToplistPreview = (tracks: [Track], previousRanks: [Int: Int], growthRatios: [Int: Double])
-    private let fetchRadarPlaylists: () async throws -> [RadarPlaylist]
     private let fetchToplistPreview: (Int) async throws -> ToplistPreview
     private let refreshGate = PanelRefreshGate()
     private var authentication: String?
-    private var radarFetchedAt: Date?
-    private var radarAuthentication: String?
-    private var radarRequest: UUID?
 
-    init(fetchRadarPlaylists: @escaping () async throws -> [RadarPlaylist] = { try await NeteaseAPI.radarPlaylists() },
-         fetchToplistPreview: @escaping (Int) async throws -> ToplistPreview = { try await NeteaseAPI.toplistPreviewTracks(id: $0) }) {
-        self.fetchRadarPlaylists = fetchRadarPlaylists
+    init(fetchToplistPreview: @escaping (Int) async throws -> ToplistPreview = { try await PlatformMusicAPI.shared.toplistPreviewTracks(id: $0) }) {
         self.fetchToplistPreview = fetchToplistPreview
     }
 
     enum Module: Hashable { case features, toplists, albums, artists }
     @Published private(set) var loadingModules: Set<Module> = [.features, .toplists, .albums, .artists]
     @Published var state: State = .idle
-    @Published var radarPlaylists: [RadarPlaylist] = []
     @Published var toplists: [ToplistItem] = []
     @Published var toplistGrowthRatios: [Int: [Int: Double]] = [:]
     @Published var toplistPreviousRanks: [Int: [Int: Int]] = [:]
@@ -70,7 +62,6 @@ final class HomeViewModel: ObservableObject {
         }
         guard let ticket = refreshGate.begin(key: binding ?? "guest", lifetime: 1800, force: force) else {
             for chart in toplists.prefix(3) { await loadToplistTracks(id: chart.id) }
-            await refreshRadarPlaylists(loggedIn: loggedIn, force: force)
             await refreshDailyCover(loggedIn: loggedIn, force: force)
             return
         }
@@ -89,7 +80,7 @@ final class HomeViewModel: ObservableObject {
         }
         @MainActor @Sendable func loadCharts() async -> Bool {
             defer { if refreshGate.isCurrent(ticket) { loadingModules.remove(.toplists) } }
-            guard let charts = try? await NeteaseAPI.toplists(), acceptContent() else { return false }
+            guard let charts = try? await PlatformMusicAPI.shared.topLists(), acceptContent() else { return false }
             let leading = Self.homeToplistIDs.compactMap { id in charts.first { $0.id == id } }
             var seen = Set<Int>()
             let ordered = (leading + charts).filter { seen.insert($0.id).inserted }
@@ -106,7 +97,7 @@ final class HomeViewModel: ObservableObject {
         @MainActor @Sendable func loadAlbums() async -> Bool {
             defer { if refreshGate.isCurrent(ticket) { loadingModules.remove(.albums) } }
             guard provider.supports(.newAlbums) else { return true }
-            guard let albums = try? await NeteaseAPI.newAlbums(limit: 20), acceptContent() else { return false }
+            guard let albums = try? await PlatformMusicAPI.shared.kugouNewAlbums(limit: 20, offset: 0), acceptContent() else { return false }
             newAlbums = albums
             albumPages.replace(albums, hasMore: albums.count == 20)
             if !albums.isEmpty { state = .loaded }
@@ -115,15 +106,13 @@ final class HomeViewModel: ObservableObject {
         @MainActor @Sendable func loadArtists() async -> Bool {
             defer { if refreshGate.isCurrent(ticket) { loadingModules.remove(.artists) } }
             guard provider.supports(.topArtists) else { return true }
-            guard let artists = try? await NeteaseAPI.topArtists(), acceptContent() else { return false }
+            guard let artists = try? await PlatformMusicAPI.shared.kugouSingers(limit: 30), acceptContent() else { return false }
             topArtists = artists.shuffled()
             return true
         }
         @MainActor @Sendable func loadFeatures() async {
             defer { if refreshGate.isCurrent(ticket) { loadingModules.remove(.features) } }
-            async let daily: Void = refreshDailyCover(loggedIn: loggedIn, force: force)
-            async let radar: Void = refreshRadarPlaylists(loggedIn: loggedIn, force: force)
-            _ = await (daily, radar)
+            await refreshDailyCover(loggedIn: loggedIn, force: force)
         }
         async let chartsTask = loadCharts()
         async let albumsTask = loadAlbums()
@@ -141,7 +130,7 @@ final class HomeViewModel: ObservableObject {
         guard loggedIn, MusicProviderContext.shared.current.supports(.dailySongs) else { dailyFirstCover = nil; return }
         let binding = MusicProviderContext.shared.authenticationKey
         await SidebarResources.daily.load(lifetime: 86_400, key: SidebarResources.dailyPeriod(), force: force) {
-            try await NeteaseAPI.dailyRecommendSongs()
+            try await PlatformMusicAPI.shared.recommendations()
         }
         guard !Task.isCancelled, binding == MusicProviderContext.shared.authenticationKey else { return }
         dailyFirstCover = SidebarResources.daily.value.first?.album.picUrl
@@ -182,37 +171,6 @@ final class HomeViewModel: ObservableObject {
         await loadToplistTracks(id: id, force: true)
     }
 
-    func refreshRadarPlaylists(loggedIn: Bool, force: Bool = false, now: Date = Date()) async {
-        let authentication = MusicProviderContext.shared.authenticationKey
-        if !loggedIn || radarAuthentication != authentication {
-            radarPlaylists = []
-            radarFetchedAt = nil
-            radarRequest = nil
-            radarAuthentication = authentication
-        }
-        guard loggedIn, MusicProviderContext.shared.current.supports(.radarPlaylists) else { radarPlaylists = []; return }
-        if !force {
-            guard radarRequest == nil else { return }
-            if let fetchedAt = radarFetchedAt,
-               now.timeIntervalSince(fetchedAt) < 300,
-               Calendar.current.isDate(fetchedAt, inSameDayAs: now) { return }
-        }
-        let request = UUID()
-        radarRequest = request
-        defer { if radarRequest == request { radarRequest = nil } }
-        do {
-            let fresh = try await fetchRadarPlaylists()
-            guard !Task.isCancelled, radarRequest == request,
-                  authentication == MusicProviderContext.shared.authenticationKey else { return }
-            // Replace the whole successful snapshot: removals and reordering are source updates too.
-            radarPlaylists = fresh
-            radarFetchedAt = now
-        } catch {
-            // Keep the previous snapshot on transport/schema failure and retry on the next refresh.
-        }
-    }
-
-
 }
 
 struct HomeView: View {
@@ -237,7 +195,6 @@ private struct StandardHomeView: View {
     private let player = PlayerService.shared
     @Environment(\.openDestination) private var openDestination
     @StateObject private var model = HomeViewModel.shared
-    @StateObject private var suggestions = HomeSongSuggestionsModel.shared
     @StateObject private var discovery = HomeDiscoveryModel.shared
     @ObservedObject private var dailySongs = SidebarResources.daily
     @State private var likedCoverTracks: [Track] = []
@@ -271,11 +228,13 @@ private struct StandardHomeView: View {
             likedCoverAuthentication = context.authentication
         }
         guard !context.trackIDs.isEmpty else { likedCoverTracks = []; return }
-        // Sample the whole favorites library without loading every song's details.
+        // Sample the whole favorites library without loading every song's details:
+        // resolve only the sampled IDs from the platform catalog.
         let ids = Array(context.trackIDs.shuffled().prefix(24))
-        guard let response = try? await NeteaseAPI.songDetails(ids: ids),
+        let songs = ids.compactMap { try? PlatformMusicAPI.shared.song($0) }
+        guard let tracks = try? PlatformMusicAPI.shared.tracks(songs),
               !Task.isCancelled, request == likedCoverRequest, context == likedCoverContext else { return }
-        likedCoverTracks = response.songs.shuffled()
+        likedCoverTracks = tracks.shuffled()
     }
     var body: some View {
         ScenePreservingScrollView {
@@ -287,15 +246,10 @@ private struct StandardHomeView: View {
         .task(id: likedCoverContext) {
             await loadLikedCovers(context: likedCoverContext)
         }
-        .task(id: suggestionReadiness) {
-            // The liked library arrives after the profile when switching platforms.
-            await refreshRecommendations()
-        }
         .panelRefresh(key: "home") { force in
             async let home: Void = model.load(loggedIn: account.isLoggedIn, force: force)
             async let shelves: Void = discovery.load(loggedIn: account.isLoggedIn, force: force)
             async let covers: Void = loadLikedCovers(context: likedCoverContext, force: force)
-            await refreshRecommendations(force: force)
             await home
             await shelves
             await covers
@@ -307,25 +261,6 @@ private struct StandardHomeView: View {
 
     private var homeBody: some View {
         loadedBody
-    }
-
-    /// Changes only when the account or the presence of liked songs changes,
-    /// so liking a single song does not replace the current batch.
-    private var suggestionReadiness: String {
-        let accountKey = account.provider == .netease
-            ? account.authenticatedAccountID.map { "netease:\($0)" }
-            : account.isLoggedIn ? "\(account.provider.rawValue):\(account.displayUserID)" : nil
-        return "\(accountKey ?? "guest"):\(account.likedTrackIDs.isEmpty)"
-    }
-
-    private func refreshRecommendations(force: Bool = false) async {
-        guard account.provider.supports(.personalizedSuggestions) else { return }
-        let context = HomeSongSuggestionsModel.Context.current(account)
-        if force {
-            await suggestions.load(context: context, currentTrack: player.currentTrack)
-        } else {
-            await suggestions.loadIfNeeded(context: context, currentTrack: player.currentTrack)
-        }
     }
 
     private var featureSkeleton: some View {
@@ -376,20 +311,18 @@ private struct StandardHomeView: View {
         LazyVStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
             if showsDailySongRows {
                 dailySongRows.pageHeaderTopPadding(8)
-            } else if !account.isLoggedIn, account.provider.supports(.dailySongs), model.radarPlaylists.isEmpty {
-                // Daily picks, radar and FM are all personal; show the way in instead of an empty row.
+            } else if !account.isLoggedIn, account.provider.supports(.dailySongs) {
+                // Daily picks and FM are all personal; show the way in instead of an empty row.
                 HomeLoginPrompt(message: String(localized: "\(account.provider.dailySongsTitle)、私人推荐等内容需登录后查看"))
                     .padding(.horizontal, phoneLayout.contentInset)
                     .pageHeaderTopPadding(8)
-            } else if account.provider == .netease || account.isLoggedIn || !model.radarPlaylists.isEmpty {
+            } else if account.isLoggedIn {
                 if model.loadingModules.contains(.features) {
                     featureSkeleton
                 } else {
                     featureCards.pageHeaderTopPadding(8)
                 }
             }
-
-            if account.provider.supports(.personalizedSuggestions) { HomeSongRecommendationLists(model: suggestions) }
 
             HomeDiscoverySections(model: discovery, songRows: true)
 
@@ -406,7 +339,7 @@ private struct StandardHomeView: View {
                         .padding(.horizontal, phoneLayout.contentInset)
                     HomeCoverShelf(items: albumPages.items,
                                    loading: albumPages.loading { limit, offset in
-                                       let items = try await NeteaseAPI.newAlbums(limit: limit, offset: offset)
+                                       let items = try await PlatformMusicAPI.shared.kugouNewAlbums(limit: limit, offset: offset)
                                        return .init(items: items, hasMore: items.count == limit)
                                    }, cardWidth: HomeLayout.coverSize) { album in
                         albumCard(album, size: HomeLayout.coverSize)
@@ -440,10 +373,10 @@ private struct StandardHomeView: View {
 
     // MARK: - Daily song rows
 
-    /// QQ, Kugou and Bodian have no radar playlists, so two lone feature cards would leave
+    /// Kugou has no radar playlists, so two lone feature cards would leave
     /// the row mostly empty; show the daily songs themselves instead.
     private var showsDailySongRows: Bool {
-        account.isLoggedIn && [.qq, .kugou, .bodian].contains(account.provider)
+        account.isLoggedIn && account.provider == .kugou
             && account.provider.supports(.dailySongs)
     }
 
@@ -453,15 +386,6 @@ private struct StandardHomeView: View {
                 SectionHeader(title: LocalizedStringKey(account.provider.dailySongsTitle),
                               action: { openDestination(.daily) })
                 Spacer(minLength: Theme.Spacing.small)
-                if account.provider == .qq {
-                    Button { player.startFM(qqScene: .guessYouLike) } label: {
-                        Label("猜你喜欢", systemImage: "music.note")
-                            .font(Theme.Typography.secondary.weight(.medium))
-                    }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-                }
                 if account.provider.supports(.personalFM) {
                     Button { player.startFM() } label: {
                         Label("私人漫游", systemImage: "wave.3.right")
@@ -503,108 +427,38 @@ private struct StandardHomeView: View {
 
     // MARK: - Feature cards
 
+    /// Only the daily card and, where supported, private FM remain; radar
+    /// playlists and heartbeat mode were NetEase-only.
     private var featureCards: some View {
         let coverURLs = likedCoverURLs
-        let entryCount = account.isLoggedIn ? 1 + (account.provider.supports(.personalFM) ? 1 : 0) + (account.provider.supports(.intelligenceList) ? 1 : 0) : 0
-        let columns = max(entryCount, (entryCount + model.radarPlaylists.count + 1) / 2)
-        let firstRowRadarCount = max(0, columns - entryCount)
-        let showsSecondRow = account.provider == .netease || model.radarPlaylists.count > firstRowRadarCount
-
-        return HorizontalPagingScrollView(itemCount: model.radarPlaylists.count,
-                                          resetKey: model.radarPlaylists.first?.id) { visibleCount in
-            VStack(alignment: .leading, spacing: Theme.Spacing.component) {
-                HStack(spacing: Theme.Spacing.component) {
-                    if account.isLoggedIn {
-                        NavigationLink(value: Destination.daily) {
-                            FeatureCard(
-                                title: account.provider == .qq ? "每日 30 首" : "每日推荐",
-                                subtitle: "根据你的口味每天更新",
-                                icon: "calendar",
-                                coverURL: model.dailyFirstCover?.resizedImageURL(384),
-                                showsDate: true
-                            )
-                        }
-                        .buttonStyle(.interactiveCard)
-                        .accessibilityIdentifier("homeFeatureCard-daily")
-
-                        if account.provider.supports(.personalFM) {
-                            Button {
-                                player.startFM()
-                            } label: {
-                                FeatureCard(title: "私人漫游", subtitle: "随机探索", icon: "wave.3.right",
-                                            collageURLs: Array(coverURLs.prefix(12)), showsCollage: true)
-                            }
-                            .buttonStyle(.interactiveCard)
-                        }
-                        if account.provider.supports(.intelligenceList) {
-                            Button {
-                                startHeartbeatMode()
-                            } label: {
-                                FeatureCard(title: "心动模式", subtitle: "只听喜欢的", icon: "heart.fill",
-                                            collageURLs: Array((coverURLs.count > 12
-                                                ? Array(coverURLs.dropFirst(12)) : Array(coverURLs.reversed())).prefix(12)),
-                                            showsCollage: true)
-                            }
-                            .buttonStyle(.interactiveCard)
-                        }
-                    }
-                    ForEach(model.radarPlaylists.prefix(min(firstRowRadarCount, visibleCount))) { radar in
-                        radarFeatureCard(radar)
-                    }
+        return HStack(spacing: Theme.Spacing.component) {
+            if account.isLoggedIn {
+                NavigationLink(value: Destination.daily) {
+                    FeatureCard(
+                        title: "每日推荐",
+                        subtitle: "根据你的口味每天更新",
+                        icon: "calendar",
+                        coverURL: model.dailyFirstCover?.resizedImageURL(384),
+                        showsDate: true
+                    )
                 }
-                .frame(height: FeatureCard.height)
+                .buttonStyle(.interactiveCard)
+                .accessibilityIdentifier("homeFeatureCard-daily")
 
-                if showsSecondRow {
-                    HStack(spacing: Theme.Spacing.component) {
-                        ForEach(model.radarPlaylists.prefix(visibleCount).dropFirst(firstRowRadarCount)) { radar in
-                            radarFeatureCard(radar)
-                        }
+                if account.provider.supports(.personalFM) {
+                    Button {
+                        player.startFM()
+                    } label: {
+                        FeatureCard(title: "私人漫游", subtitle: "随机探索", icon: "wave.3.right",
+                                    collageURLs: Array(coverURLs.prefix(12)), showsCollage: true)
                     }
-                    .frame(height: FeatureCard.height)
+                    .buttonStyle(.interactiveCard)
                 }
             }
-        } placeholder: {
-            EmptyView()
         }
-        .frame(height: showsSecondRow ? FeatureCard.height * 2 + 16 : FeatureCard.height)
-        .compatScrollClipDisabled()
+        .frame(height: FeatureCard.height)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("homeFeatureCards")
-    }
-
-    private func radarFeatureCard(_ radar: HomeViewModel.RadarPlaylist) -> some View {
-        NavigationLink(value: Destination.radarPlaylist(radar.id)) {
-            FeatureCard(
-                title: LocalizedStringKey(radar.title),
-                subtitle: LocalizedStringKey(radar.subtitle ?? "为你推荐的专属雷达"),
-                icon: "dot.radiowaves.left.and.right",
-                coverURL: radar.coverURL?.resizedImageURL(384),
-                showsIcon: false
-            )
-        }
-        .buttonStyle(.interactiveCard)
-    }
-
-    private func startHeartbeatMode() {
-        guard let likedList = account.likedSongsPlaylist else { return }
-        Task {
-            guard let seed = account.likedTrackIDs.randomElement() else {
-                ToastCenter.shared.show(String(localized: "先收藏一些喜欢的歌曲吧"))
-                return
-            }
-            do {
-                let tracks = try await NeteaseAPI.intelligenceList(songID: seed, playlistID: likedList.id)
-                guard !tracks.isEmpty else {
-                    ToastCenter.shared.show(String(localized: "心动模式暂时不可用"))
-                    return
-                }
-                player.play(tracks: tracks, source: .playlist(likedList.id),
-                            context: .heartbeat)
-                ToastCenter.shared.show(String(localized: "已开启心动模式"))
-            } catch {
-                ToastCenter.shared.show(error.localizedDescription)
-            }
-        }
     }
 
     // MARK: - Cards
@@ -619,7 +473,7 @@ private struct StandardHomeView: View {
                 cornerRadius: HomeLayout.coverCornerRadius
             ) {
                 Task {
-                    if let detail = try? await NeteaseAPI.album(id: album.id) {
+                    if let detail = try? await PlatformMusicAPI.shared.album(id: album.id) {
                         player.play(tracks: detail.songs, source: .album(album.id),
                                     context: .album(id: album.id, name: album.name))
                     }
@@ -648,13 +502,8 @@ private struct StandardHomeView: View {
 
     private func playPlaylist(_ id: Int) {
         Task {
-            guard let detail = try? await NeteaseAPI.playlistDetail(id: id) else { return }
-            var tracks = detail.playlist.tracks
-            if tracks.isEmpty {
-                let ids = detail.playlist.trackIds.map(\.id)
-                tracks = (try? await NeteaseAPI.songDetails(ids: Array(ids.prefix(500))))?.songs ?? []
-            }
-            player.play(tracks: tracks, source: .playlist(id),
+            guard let detail = try? await PlatformMusicAPI.shared.playlistDetail(id: id) else { return }
+            player.play(tracks: detail.playlist.tracks, source: .playlist(id),
                         context: .playlist(id: id, name: detail.playlist.name))
         }
     }

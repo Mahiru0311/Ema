@@ -777,7 +777,7 @@ final class QishuiMusicAPI: ObservableObject {
         try await search(keyword: keyword, type: playlists ? .playlists : .songs, limit: limit, offset: offset)
     }
 
-    func search(keyword: String, type: NeteaseAPI.SearchType, limit: Int, offset: Int) async throws -> SearchResult {
+    func search(keyword: String, type: SearchType, limit: Int, offset: Int) async throws -> SearchResult {
         let entityType: String
         switch type {
         case .songs: entityType = "track"

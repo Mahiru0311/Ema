@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// Converts vendor models at the API boundary. Stable negative IDs keep all
-/// existing queues, caches and offline files separate from NetEase's IDs.
+/// existing queues, caches and offline files separate from providers' raw IDs.
 @MainActor
 final class PlatformMusicAPI {
     static let shared = PlatformMusicAPI()
@@ -18,25 +18,11 @@ final class PlatformMusicAPI {
     private let url = CodaPaths.applicationSupport.appendingPathComponent("platform-catalog.json")
     private var loadedCatalog: Catalog?
     private var catalogLoad: Task<Catalog, Never>?
-    private let catalogWriter = DispatchQueue(label: "wow.caicai.coda.platform-catalog", qos: .utility)
+    private let catalogWriter = DispatchQueue(label: "com.ema.music.platform-catalog", qos: .utility)
     private var saveTask: Task<Void, Never>?
     private var saveAfter: ContinuousClock.Instant = .now
-    private var qqFMAccount: String?
-    private var qqFMPage = 1
-    private var qqFMRequest: UUID?
-    private var qqFMScene: QQMusicRecommendationMode?
-    /// Each chart's leading songs from `home/bangNew`, shown on the home toplist cards.
-    private var bodianChartPreviews: [String: [ProviderSong]] = [:]
-    private var qqFMRecentIDs: [Int] = []
     private init() {}
 
-    /// `scene` switches FM from the radar feed to one of QQ's listening modes.
-    func resetQQFM(scene: QQMusicRecommendationMode? = nil) {
-        qqFMPage = 1
-        qqFMRequest = nil
-        qqFMScene = scene
-        qqFMRecentIDs = []
-    }
 
     private nonisolated static func readCatalog(at url: URL) -> Catalog {
         guard let data = try? Data(contentsOf: url),
@@ -70,7 +56,7 @@ final class PlatformMusicAPI {
         return -Int(number + 1)
     }
     var provider: MusicProvider { MusicProviderContext.shared.current }
-    private func source(_ source: ProviderSongSource) -> MusicProvider { MusicProvider(rawValue: source.rawValue) ?? .netease }
+    private func source(_ source: ProviderSongSource) -> MusicProvider { MusicProvider(rawValue: source.rawValue) ?? .kugou }
     private func persist() {
         saveAfter = .now + .milliseconds(500)
         guard saveTask == nil else { return }
@@ -95,46 +81,18 @@ final class PlatformMusicAPI {
     }
     func register(_ song: ProviderSong) throws -> Track {
         let provider = source(song.source)
-        let handles = provider == .qq ? [song.qqMid] : [song.kugouHash?.lowercased(), song.kugouAlbumAudioId]
-        let value = song.bodian?.musicID ?? song.qishui?.trackID ?? handles.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? String(song.id)
+        let handles = [song.kugouHash?.lowercased(), song.kugouAlbumAudioId]
+        let value = song.qishui?.trackID ?? handles.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? String(song.id)
         let cloud = song.kugouCloud
         let id = Self.identifier(provider: provider, kind: cloud == nil ? "song" : "cloud", value: cloud.map { "\($0.ownerID):\($0.fileID):\(value)" } ?? value)
         registerKugouReferences(song)
         registerQishuiReferences(song)
-        registerBodianReferences(song)
         catalog.songs[id] = Self.preferredPlaybackMetadata(cached: catalog.songs[id], incoming: song)
         persist()
         var artists = [ArtistRef(id: 0, name: song.artists)]
         var album = AlbumRef(id: 0, name: song.album, picUrl: song.coverURL?.absoluteString ?? "")
         if provider == .kugou {
             (artists, album) = Self.kugouReferences(song)
-        } else if provider == .qq {
-            if let credits = song.qqArtistReferences, !credits.isEmpty {
-                artists = credits.map { artist in
-                    let id = Self.identifier(provider: .qq, kind: "artist", value: artist.id)
-                    if catalog.artists[id] == nil { catalog.artists[id] = artist }
-                    return ArtistRef(id: id, name: artist.name)
-                }
-            }
-            if let mid = song.qqAlbumMID, !mid.isEmpty {
-                let id = Self.identifier(provider: .qq, kind: "album", value: mid)
-                if catalog.albums[id] == nil {
-                    catalog.albums[id] = .init(id: mid, name: song.album, artistName: song.artists,
-                                               coverURL: song.coverURL, source: .qq)
-                }
-                album = AlbumRef(id: id, name: song.album, picUrl: album.picUrl)
-            }
-            persist()
-        } else if let reference = song.bodian {
-            if let credits = reference.artists?.filter({ !$0.id.isEmpty }), !credits.isEmpty {
-                artists = credits.map {
-                    ArtistRef(id: Self.identifier(provider: .bodian, kind: "artist", value: $0.id), name: $0.name)
-                }
-            }
-            if let albumID = reference.albumID {
-                album = AlbumRef(id: Self.identifier(provider: .bodian, kind: "album", value: albumID),
-                                 name: song.album, picUrl: album.picUrl)
-            }
         } else if let reference = song.qishui {
             if let credits = reference.artists, !credits.isEmpty {
                 artists = credits.map {
@@ -183,26 +141,11 @@ final class PlatformMusicAPI {
         }
     }
 
-    private func registerBodianReferences(_ song: ProviderSong) {
-        guard let reference = song.bodian else { return }
-        for artist in reference.artists ?? [] where !artist.id.isEmpty {
-            let id = Self.identifier(provider: .bodian, kind: "artist", value: artist.id)
-            if catalog.artists[id]?.coverURL == nil { catalog.artists[id] = artist }
-        }
-        if let albumID = reference.albumID {
-            let id = Self.identifier(provider: .bodian, kind: "album", value: albumID)
-            if catalog.albums[id] == nil {
-                catalog.albums[id] = ProviderAlbum(id: albumID, name: song.album, artistName: song.artists,
-                    coverURL: song.coverURL, source: .bodian, trackCount: nil)
-            }
-        }
-    }
 
     func restore(_ track: Track) {
         guard let song = track.platformSong else { return }
         registerKugouReferences(song)
         registerQishuiReferences(song)
-        registerBodianReferences(song)
         catalog.songs[track.id] = Self.preferredPlaybackMetadata(cached: catalog.songs[track.id], incoming: song)
     }
 
@@ -224,12 +167,12 @@ final class PlatformMusicAPI {
     }
     func tracks(_ songs: [ProviderSong]) throws -> [Track] { try songs.map(register) }
     func playlist(_ item: ProviderPlaylist, owned: Bool = false, liked: Bool = false, chart: Bool = false) throws -> PlaylistSummary {
-        let kind = item.qishui?.radio != nil || item.isQQRadio == true ? "radio" : (chart ? "chart" : "playlist")
-        let id = Self.identifier(provider: source(item.source), kind: kind, value: item.bodian?.playlistID ?? item.qishui?.playlistID ?? String(item.id))
+        let kind = item.qishui?.radio != nil ? "radio" : (chart ? "chart" : "playlist")
+        let id = Self.identifier(provider: source(item.source), kind: kind, value: item.qishui?.playlistID ?? String(item.id))
         var metadata = item
         // The catalog is shared across accounts. Subscription state belongs to
         // the active library and must never be restored from this metadata.
-        if item.source == .qishui || item.source == .bodian { metadata.isSubscribed = nil }
+        if item.source == .qishui { metadata.isSubscribed = nil }
         catalog.playlists[id] = metadata
         if chart { catalog.charts.insert(id) }
         persist()
@@ -245,8 +188,6 @@ final class PlatformMusicAPI {
         let ticket = MusicProviderContext.shared.ticket
         let items: [ProviderPlaylist]
         if provider == .qishui { items = try await QishuiMusicAPI.shared.recommendedPlaylists(limit: limit) }
-        else if provider == .bodian { items = try await BodianMusicAPI.shared.recommendedPlaylists(limit: limit) }
-        else if provider == .qq { items = try await qqRecommendedPlaylists(limit: limit) }
         else { items = try await KugouMusicAPI.shared.recommendPlaylists(limit: limit) }
         try MusicProviderContext.shared.check(ticket)
         return try items.map { try playlist($0) }
@@ -273,12 +214,6 @@ final class PlatformMusicAPI {
         let items: [ProviderPlaylist]
         if provider == .qishui {
             items = try await QishuiMusicAPI.shared.charts()
-        } else if provider == .bodian {
-            let charts = try await BodianMusicAPI.shared.charts()
-            bodianChartPreviews = Dictionary(charts.map { ($0.playlist.bodian?.playlistID ?? "", $0.preview) }, uniquingKeysWith: { $1 })
-            items = charts.map(\.playlist)
-        } else if provider == .qq {
-            items = try await QQMusicAPI.shared.topLists().map { .init(id: $0.id, name: $0.name, coverURL: $0.coverURL, source: .qq) }
         } else {
             items = try await KugouMusicAPI.shared.topLists().map { .init(id: $0.id, name: $0.name, coverURL: $0.coverURL, source: .kugou) }
         }
@@ -306,14 +241,12 @@ final class PlatformMusicAPI {
                 item.isSubscribed = true
                 return item
             }
-        } else if provider == .bodian {
-            items = try await BodianMusicAPI.shared.userPlaylists()
         } else {
-            items = try await (provider == .qq ? QQMusicAPI.shared.userPlaylists(uin: QQMusicAuth.shared.playlistUin) : KugouMusicAPI.shared.userPlaylists())
+            items = try await KugouMusicAPI.shared.userPlaylists()
         }
         try MusicProviderContext.shared.check(ticket)
-        if provider == .qq || provider == .kugou {
-            let ownerID = provider == .qq ? QQMusicAuth.shared.uin : KugouMusicAuth.shared.userId
+        if provider == .kugou {
+            let ownerID = KugouMusicAuth.shared.userId
             items = reconcileCreatedPlaylists(remote: items, ownerID: ownerID)
         }
         if provider == .kugou {
@@ -324,7 +257,7 @@ final class PlatformMusicAPI {
             var deleted = catalog.pendingDeleted ?? [:]; deleted[key] = reconciled.remaining; catalog.pendingDeleted = deleted
         }
         return try items.map {
-            try playlist($0, owned: (provider != .qishui && provider != .bodian) || $0.isSubscribed != true, liked: isFavoritesPlaylist($0))
+            try playlist($0, owned: (provider != .qishui) || $0.isSubscribed != true, liked: isFavoritesPlaylist($0))
         }
     }
     private func reconcileCreatedPlaylists(remote: [ProviderPlaylist], ownerID: String) -> [ProviderPlaylist] {
@@ -337,11 +270,9 @@ final class PlatformMusicAPI {
 
     private func isFavoritesPlaylist(_ item: ProviderPlaylist) -> Bool {
         if item.source == .qishui { return item.qishui?.type == 1 }
-        if item.source == .bodian { return item.bodian != nil && item.bodian?.playlistID == BodianMusicAPI.shared.favoritesID }
-        if item.source == .qq { return item.id == QQMusicAPI.qqLikedPlaylistID }
         return ["我喜欢", "我的喜欢", "我喜欢的音乐", "喜欢的音乐"].contains(item.name)
     }
-    func playlistDetail(id: Int) async throws -> NeteaseAPI.PlaylistDetailResponse {
+    func playlistDetail(id: Int) async throws -> PlaylistDetailResponse {
         let ticket = MusicProviderContext.shared.ticket
         await prepareCatalog()
         try MusicProviderContext.shared.check(ticket)
@@ -358,9 +289,7 @@ final class PlatformMusicAPI {
         }
         let songs: [ProviderSong]
         var feed: QishuiFeedState?
-        if item.isQQRadio == true {
-            songs = try await QQMusicAPI.shared.radioSongs(id: item.id)
-        } else if isQishuiChart(id) {
+        if isQishuiChart(id) {
             songs = try await QishuiMusicAPI.shared.chartEntries(id: item.id).map(\.song)
         } else if provider == .qishui {
             guard let reference = item.qishui else { throw MusicProviderError.missingTrack }
@@ -380,45 +309,18 @@ final class PlatformMusicAPI {
                 }
                 item.isSubscribed = AccountStore.shared.subscribedPlaylists.contains { $0.id == id }
             }
-        } else if provider == .bodian {
-            guard let reference = item.bodian else { throw MusicProviderError.missingTrack }
-            if let index = reference.aiIndex {
-                let detail = try await BodianMusicAPI.shared.aiPlaylist(index: index, passRecName: reference.passRecName ?? "")
-                songs = detail.songs
-                if !detail.title.isEmpty { item.name = detail.title }
-                if item.coverURL == nil { item.coverURL = detail.songs.first?.coverURL }
-            } else if reference.isChart == true {
-                songs = try await BodianMusicAPI.shared.chartSongs(reference.playlistID)
-            } else {
-            let response = try await BodianMusicAPI.shared.playlistDetail(reference)
-            songs = response.songs
-            if var metadata = response.playlist, !metadata.name.isEmpty {
-                metadata.bodian = reference
-                metadata.coverURL = metadata.coverURL ?? item.coverURL
-                metadata.ownerID = metadata.ownerID ?? item.ownerID
-                metadata.isOwned = item.isOwned
-                item = metadata
-            }
-            item.isSubscribed = AccountStore.shared.subscribedPlaylists.contains { $0.id == id }
-            }
         } else if catalog.charts.contains(id) {
-            songs = try await (provider == .qq ? QQMusicAPI.shared.topListSongs(topid: item.id, limit: 100) : KugouMusicAPI.shared.rankSongs(rankID: item.id))
+            songs = try await KugouMusicAPI.shared.rankSongs(rankID: item.id)
         } else {
-            songs = try await (provider == .qq ? QQMusicAPI.shared.playlistSongs(listID: item.id,
-                ownedDirectoryID: item.ownerID == QQMusicAuth.shared.uin ? item.qqDirectoryID : nil) : KugouMusicAPI.shared.playlistSongs(playlist: item))
-        }
-        if provider == .qq, QQMusicAuth.shared.isLoggedIn, !catalog.charts.contains(id), item.isQQRadio != true, item.id > 0, item.isOwned != true,
-           let subscribed = try? await QQMusicAPI.shared.playlistSubscribed(id: item.id) {
-            item.isSubscribed = subscribed
+            songs = try await KugouMusicAPI.shared.playlistSongs(playlist: item)
         }
         try MusicProviderContext.shared.check(ticket)
         let mapped = try tracks(songs)
-        let liked = provider == .qishui || provider == .bodian ? isFavoritesPlaylist(item) : item.id == QQMusicAPI.qqLikedPlaylistID
+        let liked = isFavoritesPlaylist(item)
         let owned: Bool
         switch provider {
         case .qishui: owned = QishuiMusicAPI.shared.isLoggedIn && (liked || item.ownerID == QishuiMusicAPI.shared.userID)
-        case .bodian: owned = BodianMusicAPI.shared.isLoggedIn && (liked || item.ownerID == BodianMusicAPI.shared.userID)
-        default: owned = item.id == QQMusicAPI.qqLikedPlaylistID
+        case .kugou: owned = item.isOwned == true
         }
         var detail = PlaylistDetail(summary: try playlist(item, owned: owned, liked: liked, chart: isQishuiChart(id)))
         detail.qishuiFeed = feed
@@ -434,13 +336,7 @@ final class PlatformMusicAPI {
         return .qishuiFeed(QishuiMusicAPI.shared.feedState(.radio(id: reference.playlistID, radio)), playlistID: id)
     }
 
-    func isQQRadio(_ id: Int) -> Bool { catalog.playlists[id]?.isQQRadio == true }
 
-    /// Charts, AI playlists and 「我喜欢」 cannot be saved to the library.
-    func isBodianCollectible(_ id: Int) -> Bool {
-        guard let item = catalog.playlists[id], let reference = item.bodian else { return false }
-        return reference.aiIndex == nil && reference.isChart != true && !isFavoritesPlaylist(item)
-    }
 
     func isQishuiChart(_ id: Int) -> Bool {
         catalog.charts.contains(id) && catalog.playlists[id]?.source == .qishui
@@ -461,135 +357,24 @@ final class PlatformMusicAPI {
             }
             return (tracks, previousRanks, [:])
         }
-        if provider == .bodian, let reference = catalog.playlists[id]?.bodian, reference.isChart == true {
-            let ticket = MusicProviderContext.shared.ticket
-            let preview = bodianChartPreviews[reference.playlistID] ?? []
-            var songs = (try? await BodianMusicAPI.shared.chartTopSongs(reference.playlistID, limit: 10)) ?? []
-            try MusicProviderContext.shared.check(ticket)
-            if songs.count < preview.count { songs = preview }
-            if !songs.isEmpty { return (try tracks(Array(songs.prefix(10))), [:], [:]) }
-        }
-        guard provider == .qq else {
-            return (Array(try await playlistDetail(id: id).playlist.tracks.prefix(10)), [:], [:])
-        }
-        let ticket = MusicProviderContext.shared.ticket
-        guard let item = catalog.playlists[id], item.source == .qq, catalog.charts.contains(id) else {
-            throw MusicProviderError.missingTrack
-        }
-        let entries = try await QQMusicAPI.shared.topListEntries(topid: item.id, limit: 10)
-        try MusicProviderContext.shared.check(ticket)
-        var tracks: [Track] = []
-        var previousRanks: [Int: Int] = [:]
-        var growthRatios: [Int: Double] = [:]
-        for entry in entries {
-            let track = try register(entry.song)
-            tracks.append(track)
-            previousRanks[track.id] = entry.previousRank
-            growthRatios[track.id] = entry.growthRatio
-        }
-        return (tracks, previousRanks, growthRatios)
+        return (Array(try await playlistDetail(id: id).playlist.tracks.prefix(10)), [:], [:])
     }
 
     func recommendations(fm: Bool = false) async throws -> [Track] {
         guard provider.supports(fm ? .personalFM : .recommendedSongs) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
-        let songs: [ProviderSong]
-        if provider == .qq {
-            if fm {
-                let account = MusicProviderContext.shared.authenticationKey
-                if qqFMAccount != account { resetQQFM(); qqFMAccount = account }
-                guard qqFMRequest == nil, qqFMPage <= 100 else { return [] }
-                let request = UUID()
-                qqFMRequest = request
-                defer { if qqFMRequest == request { qqFMRequest = nil } }
-                if let scene = qqFMScene {
-                    let batch = try await QQMusicAPI.shared.guessYouLike(poolID: scene.poolID)
-                    try MusicProviderContext.shared.check(ticket)
-                    guard qqFMRequest == request else { throw CancellationError() }
-                    // Scene radios return small random batches; skip songs heard recently.
-                    let recent = Set(qqFMRecentIDs)
-                    let fresh = try tracks(batch).filter { !recent.contains($0.id) }
-                    qqFMRecentIDs = Array((qqFMRecentIDs + fresh.map(\.id)).suffix(200))
-                    return fresh
-                }
-                let page = try await QQMusicAPI.shared.radioRadar(page: qqFMPage)
-                try MusicProviderContext.shared.check(ticket)
-                guard qqFMRequest == request else { throw CancellationError() }
-                qqFMPage = page.more ? qqFMPage + 1 : 101
-                songs = page.songs
-            } else if QQMusicAuth.shared.isLoggedIn {
-                songs = try await QQMusicAPI.shared.guessYouLike()
-            } else {
-                songs = try await QQMusicAPI.shared.recommendSongs()
-            }
-        } else if provider == .bodian {
-            // 「潮趣日推」is the first home AI playlist and Bodian's daily picks.
-            songs = try await fm ? BodianMusicAPI.shared.personalFM() : BodianMusicAPI.shared.aiPlaylist(index: 0, passRecName: "").songs
-        } else { songs = try await (fm ? KugouMusicAPI.shared.personalFM() : KugouMusicAPI.shared.everydayRecommend()) }
-        try MusicProviderContext.shared.check(ticket)
-        return try tracks(songs)
-    }
-    func qqDailySongs() async throws -> [Track] {
-        let ticket = MusicProviderContext.shared.ticket
-        let songs = try await QQMusicAPI.shared.dailySongs()
+        let songs = try await (fm ? KugouMusicAPI.shared.personalFM() : KugouMusicAPI.shared.everydayRecommend())
         try MusicProviderContext.shared.check(ticket)
         return try tracks(songs)
     }
 
-    func qqSimilarSongs(id: Int, limit: Int) async throws -> [Track] {
-        let ticket = MusicProviderContext.shared.ticket
-        let track = try song(id)
-        guard track.id > 0 else { throw MusicProviderError.missingTrack }
-        let songs = try await QQMusicAPI.shared.similarSongs(songID: track.id, limit: limit)
-        try MusicProviderContext.shared.check(ticket)
-        return try tracks(songs)
-    }
 
-    func qqSongExtras(id: Int) async throws -> (versions: [Track], labels: [String], count: Int?) {
-        let ticket = MusicProviderContext.shared.ticket
-        let track = try song(id)
-        guard track.source == .qq, track.id > 0 else { throw MusicProviderError.missingTrack }
-        let api = QQMusicAPI.shared
-        async let versions = try? api.songVersions(songID: track.id)
-        async let labels = try? api.songLabels(songID: track.id)
-        async let count = try? api.songFavoriteCount(songID: track.id)
-        let result = await (versions, labels, count)
-        try MusicProviderContext.shared.check(ticket)
-        return (try tracks(result.0 ?? []), result.1 ?? [], result.2)
-    }
 
-    func qqListeningRank(period: Int) async throws -> [PlayRecordItem] {
-        let ticket = MusicProviderContext.shared.ticket
-        let rows = try await QQMusicAPI.shared.listeningRank(period: period)
-        try MusicProviderContext.shared.check(ticket)
-        return try rows.map { .init(song: try register($0.song), playCount: $0.count) }
-    }
 
-    func qqRelatedPlaylists(id: Int) async throws -> [PlaylistSummary] {
-        let ticket = MusicProviderContext.shared.ticket
-        let track = try song(id)
-        guard track.id > 0 else { throw MusicProviderError.missingTrack }
-        let items = try await QQMusicAPI.shared.relatedPlaylists(songID: track.id)
-        try MusicProviderContext.shared.check(ticket)
-        return try items.map { try playlist($0) }
-    }
 
-    /// Prefer QQ's personalized playlist feed; the y.qq.com shelf is the same for everyone.
-    private func qqRecommendedPlaylists(limit: Int) async throws -> [ProviderPlaylist] {
-        if let feed = try? await QQMusicAPI.shared.discoveryPlaylists(limit: limit), !feed.isEmpty {
-            return feed
-        }
-        return try await QQMusicAPI.shared.hotPlaylists(limit: limit)
-    }
 
-    func qqNewAlbums(limit: Int, offset: Int) async throws -> [AlbumSummary] {
-        let ticket = MusicProviderContext.shared.ticket
-        let items = try await QQMusicAPI.shared.newAlbums(limit: limit, offset: offset)
-        try MusicProviderContext.shared.check(ticket)
-        return try registerProviderAlbums(items)
-    }
 
-    private func registerProviderAlbums(_ items: [ProviderAlbum], provider: MusicProvider = .qq) throws -> [AlbumSummary] {
+    private func registerProviderAlbums(_ items: [ProviderAlbum], provider: MusicProvider = .kugou) throws -> [AlbumSummary] {
         let result = try items.map { item in
             let id = Self.identifier(provider: provider, kind: "album", value: item.id)
             catalog.albums[id] = item
@@ -600,14 +385,8 @@ final class PlatformMusicAPI {
         return result
     }
 
-    func qqSingers(limit: Int) async throws -> [ArtistSummary] {
-        let ticket = MusicProviderContext.shared.ticket
-        let items = try await QQMusicAPI.shared.singers(limit: limit)
-        try MusicProviderContext.shared.check(ticket)
-        return try registerProviderArtists(items)
-    }
 
-    private func registerProviderArtists(_ items: [ProviderArtist], provider: MusicProvider = .qq) throws -> [ArtistSummary] {
+    private func registerProviderArtists(_ items: [ProviderArtist], provider: MusicProvider = .kugou) throws -> [ArtistSummary] {
         let result = try items.map { item in
             let id = Self.identifier(provider: provider, kind: "artist", value: item.id)
             catalog.artists[id] = item
@@ -633,33 +412,14 @@ final class PlatformMusicAPI {
         return try registerProviderArtists(items, provider: .kugou)
     }
 
-    func qqCategoryPlaylists(id: Int, page: Int) async throws -> (items: [PlaylistSummary], more: Bool) {
-        let ticket = MusicProviderContext.shared.ticket
-        let result = try await QQMusicAPI.shared.categoryPlaylists(id: id, page: page)
-        try MusicProviderContext.shared.check(ticket)
-        return (try result.items.map { try playlist($0) }, result.more)
-    }
 
-    func qqSimilarArtists(id: Int) async throws -> [ArtistSummary] {
-        guard let item = catalog.artists[id], item.source == .qq else { throw MusicProviderError.missingTrack }
-        let ticket = MusicProviderContext.shared.ticket
-        let items = try await QQMusicAPI.shared.similarArtists(mid: item.id, name: item.name)
-        try MusicProviderContext.shared.check(ticket)
-        return try registerProviderArtists(items)
-    }
 
     func favorites() async throws -> [Track] {
         guard provider.supports(.likedSongs) else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
-        let songs: [ProviderSong]
-        if provider == .qq { songs = try await QQMusicAPI.shared.favoriteSongs() }
-        else {
-            let lists = try await userPlaylists()
-            guard let liked = lists.first(where: \.isLikedSongsList) else { return [] }
-            return try await playlistDetail(id: liked.id).playlist.tracks
-        }
-        try MusicProviderContext.shared.check(ticket)
-        return try tracks(songs)
+        let lists = try await userPlaylists()
+        guard let liked = lists.first(where: \.isLikedSongsList) else { return [] }
+        return try await playlistDetail(id: liked.id).playlist.tracks
     }
     func like(id: Int, liked: Bool) async throws {
         guard provider.supportsFavoriteChanges else { throw MusicProviderError.unsupported }
@@ -669,12 +429,6 @@ final class PlatformMusicAPI {
         case .qishui:
             guard let trackID = item.qishui?.trackID else { throw MusicProviderError.missingTrack }
             try await QishuiMusicAPI.shared.setLiked(trackID: trackID, liked: liked)
-        case .qq:
-            guard let mid = item.qqMid else { throw MusicProviderError.missingTrack }
-            try await QQMusicAPI.shared.like(songID: item.id, songmid: mid, liked: liked)
-        case .bodian:
-            guard let musicID = item.bodian?.musicID else { throw MusicProviderError.missingTrack }
-            try await BodianMusicAPI.shared.setLiked(musicID: musicID, liked: liked)
         case .kugou:
             let list = try await kugouLikedList()
             if liked { try await KugouMusicAPI.shared.addSongs(listID: list.id, songs: [item]) }
@@ -683,7 +437,7 @@ final class PlatformMusicAPI {
         }
         try MusicProviderContext.shared.check(ticket)
     }
-    func search(_ keyword: String, type: NeteaseAPI.SearchType, limit: Int, offset: Int) async throws -> NeteaseAPI.SearchResult {
+    func search(_ keyword: String, type: SearchType, limit: Int, offset: Int) async throws -> SearchResult {
         let ticket = MusicProviderContext.shared.ticket
         if provider == .qishui {
             let page = try await QishuiMusicAPI.shared.search(keyword: keyword, type: type, limit: limit, offset: offset)
@@ -706,35 +460,14 @@ final class PlatformMusicAPI {
                 songCount: type == .songs ? page.total : nil, albumCount: type == .albums ? page.total : nil,
                 artistCount: type == .artists ? page.total : nil, playlistCount: type == .playlists ? page.total : nil)
         }
-        if provider == .bodian { return try await bodianSearch(keyword, type: type, limit: limit, offset: offset, ticket: ticket) }
-        if provider == .qq {
-            let response: QQMusicAPI.CatalogSearchPage?
-            do {
-                response = try await QQMusicAPI.shared.catalogSearch(keyword: keyword, type: type, limit: limit, offset: offset)
-            } catch is CancellationError { throw CancellationError() }
-            catch {
-                if type == .playlists { throw error }
-                response = nil
-            }
-            try MusicProviderContext.shared.check(ticket)
-            if let response {
-                let albums = try registerProviderAlbums(response.albums)
-                let artists = try registerProviderArtists(response.artists)
-                return .init(songs: type == .songs ? try tracks(response.songs) : nil,
-                    albums: type == .albums ? albums : nil, artists: type == .artists ? artists : nil,
-                    playlists: type == .playlists ? try response.playlists.map { try playlist($0) } : nil,
-                    songCount: type == .songs ? response.total : nil, albumCount: type == .albums ? response.total : nil,
-                    artistCount: type == .artists ? response.total : nil, playlistCount: type == .playlists ? response.total : nil)
-            }
-        }
         var songs: [Track]?, artists: [ArtistSummary]?, albums: [AlbumSummary]?
         switch type {
         case .songs:
-            let items = try await (provider == .qq ? QQMusicAPI.shared.searchSongs(keyword: keyword, limit: limit, offset: offset) : KugouMusicAPI.shared.searchSongs(keyword: keyword, limit: limit + offset))
+            let items = try await KugouMusicAPI.shared.searchSongs(keyword: keyword, limit: limit + offset)
             try MusicProviderContext.shared.check(ticket)
-            songs = try tracks(provider == .qq ? items : Array(items.dropFirst(offset).prefix(limit)))
+            songs = try tracks(Array(items.dropFirst(offset).prefix(limit)))
         case .artists:
-            let items = try await (provider == .qq ? QQMusicAPI.shared.searchArtists(keyword: keyword, limit: limit + offset) : KugouMusicAPI.shared.searchArtists(keyword: keyword, limit: limit + offset))
+            let items = try await KugouMusicAPI.shared.searchArtists(keyword: keyword, limit: limit + offset)
             try MusicProviderContext.shared.check(ticket)
             artists = try items.dropFirst(offset).prefix(limit).map { item in
                 let id = Self.identifier(provider: provider, kind: "artist", value: item.id)
@@ -742,7 +475,7 @@ final class PlatformMusicAPI {
                 return try Self.decode(ArtistSummary.self, ["id": id, "name": item.name, "picUrl": item.coverURL?.absoluteString ?? ""])
             }
         case .albums:
-            let items = try await (provider == .qq ? QQMusicAPI.shared.searchAlbums(keyword: keyword, limit: limit + offset) : KugouMusicAPI.shared.searchAlbums(keyword: keyword, limit: limit + offset))
+            let items = try await KugouMusicAPI.shared.searchAlbums(keyword: keyword, limit: limit + offset)
             try MusicProviderContext.shared.check(ticket)
             albums = try items.dropFirst(offset).prefix(limit).map { item in
                 let id = Self.identifier(provider: provider, kind: "album", value: item.id)
@@ -761,7 +494,7 @@ final class PlatformMusicAPI {
         persist()
         return .init(songs: songs, albums: albums, artists: artists, playlists: nil, songCount: nil, albumCount: nil, artistCount: nil, playlistCount: nil)
     }
-    func artist(id: Int) async throws -> NeteaseAPI.ArtistResponse {
+    func artist(id: Int) async throws -> ArtistResponse {
         guard provider.supports(.artistDetail) else { throw MusicProviderError.unsupported }
         for song in Array(catalog.songs.values) { registerKugouReferences(song) }
         guard var item = catalog.artists[id], source(item.source) == provider else { throw MusicProviderError.missingTrack }
@@ -773,14 +506,6 @@ final class PlatformMusicAPI {
                 "picUrl": (metadata?.coverURL ?? item.coverURL)?.absoluteString ?? ""])
             return .init(artist: summary, hotSongs: try tracks(songs))
         }
-        if provider == .bodian {
-            let (metadata, description, songs) = try await BodianMusicAPI.shared.artistDetail(item.id)
-            try MusicProviderContext.shared.check(ticket)
-            if let metadata { catalog.artists[id] = metadata; persist() }
-            let summary = try Self.decode(ArtistSummary.self, ["id": id, "name": metadata?.name ?? item.name,
-                "picUrl": (metadata?.coverURL ?? item.coverURL)?.absoluteString ?? "", "briefDesc": description])
-            return .init(artist: summary, hotSongs: try tracks(songs))
-        }
         if provider == .kugou, Int(item.id) == nil || item.coverURL == nil {
             let candidates = try await KugouMusicAPI.shared.searchArtists(keyword: item.name)
             try MusicProviderContext.shared.check(ticket)
@@ -789,15 +514,6 @@ final class PlatformMusicAPI {
                 catalog.artists[id] = resolved
                 persist()
             }
-        }
-        if provider == .qq {
-            async let profile = try? QQMusicAPI.shared.singerProfile(mid: item.id, name: item.name)
-            async let songs = QQMusicAPI.shared.artistHotSongs(mid: item.id, name: item.name)
-            let (details, fetched) = try await (profile, songs)
-            try MusicProviderContext.shared.check(ticket)
-            let summary = try Self.decode(ArtistSummary.self, ["id": id, "name": details?.name ?? item.name,
-                "picUrl": (details?.cover ?? item.coverURL)?.absoluteString ?? "", "briefDesc": details?.description ?? ""])
-            return .init(artist: summary, hotSongs: try tracks(fetched))
         }
         var songs: [ProviderSong]
         if provider == .kugou, Int(item.id) == nil {
@@ -836,18 +552,7 @@ final class PlatformMusicAPI {
             try MusicProviderContext.shared.check(ticket)
             return options
         }
-        guard let mid = item.qqMid else { return [] }
-        let bitrates = (try? await QQMusicAPI.shared.averageBitrates(songmid: mid)) ?? [:]
-        try MusicProviderContext.shared.check(ticket)
-        var options: [AudioQualityOption] = []
-        for candidate: ProviderAudioQuality in [.standard, .exhigh, .lossless, .hires] {
-            guard let result = try await QQMusicAPI.shared.songURLResult(songmid: mid, mediaMid: item.qqMediaMid, quality: candidate) else { continue }
-            try MusicProviderContext.shared.check(ticket)
-            guard let quality = result.quality, !options.contains(where: { $0.quality == quality }) else { continue }
-            let title = AudioQualityOption.unifiedTitle(quality: quality, bitrate: bitrates[result.br], estimated: true)
-            options.append(.init(quality: quality, title: title))
-        }
-        return options.sorted { (AudioQuality.allCases.firstIndex(of: $0.quality) ?? 0) < (AudioQuality.allCases.firstIndex(of: $1.quality) ?? 0) }
+        return []
     }
 
     func songAudioQualities(id: Int) async throws -> [AudioQuality] {
@@ -879,30 +584,6 @@ final class PlatformMusicAPI {
                     "br": resource.bitrate ?? 0, "size": resource.size, "type": resource.format, "level": resource.level.rawValue
                 ]))
                 continue
-            } else if provider == .bodian {
-                guard let reference = item.bodian else { throw MusicProviderError.missingTrack }
-                let resource: BodianMusicAPI.PlaybackResource?
-                do { resource = try await BodianMusicAPI.shared.playback(reference, quality: AudioQuality(rawValue: level)) }
-                catch let error as BodianError {
-                    // Playback looks elsewhere and tells the listener why; a
-                    // batch keeps the other songs.
-                    if ids.count == 1 || error == .authRequired { throw error }
-                    resource = nil
-                }
-                try MusicProviderContext.shared.check(ticket)
-                var object: [String: Any] = ["id": id, "time": resource?.durationMS ?? Int(item.duration * 1000),
-                                             "code": resource == nil ? 404 : 200, "br": resource?.bitrate ?? 0]
-                object["url"] = resource?.url
-                object["type"] = resource?.format
-                object["level"] = resource?.quality.rawValue
-                result.append(try Self.decode(SongURLData.self, object))
-                continue
-            } else if provider == .qq {
-                guard let mid = item.qqMid else { throw MusicProviderError.missingTrack }
-                let resolved = try await QQMusicAPI.shared.playback(songmid: mid, mediaMid: item.qqMediaMid, quality: quality)
-                url = resolved.result?.url
-                actualLevel = resolved.result?.quality?.rawValue
-                refusal = resolved.refusal
             } else {
                 if item.kugouCloud != nil {
                     url = try await KugouMusicAPI.shared.userCloudURL(song: item)
@@ -934,12 +615,6 @@ final class PlatformMusicAPI {
             let entries = try await QishuiMusicAPI.shared.recentSongPlays(limit: limit)
             try MusicProviderContext.shared.check(ticket)
             return try entries.map { .init(song: try register($0.song), playedAt: $0.playedAt) }
-        case .bodian:
-            // Bodian's history has no timestamps; keep its order with times one second apart.
-            let songs = try await BodianMusicAPI.shared.recentPlays(limit: limit)
-            try MusicProviderContext.shared.check(ticket)
-            let now = Date()
-            return try songs.enumerated().map { .init(song: try register($0.element), playedAt: now.addingTimeInterval(-Double($0.offset))) }
         default:
             throw MusicProviderError.unsupported
         }
@@ -953,18 +628,7 @@ final class PlatformMusicAPI {
         return try entries.map { .init(song: try register($0.song), playCount: $0.count) }
     }
 
-    func cloudSongs() async throws -> NeteaseAPI.CloudResponse {
-        if provider == .qq {
-            let ticket = MusicProviderContext.shared.ticket
-            let entries = try await QQMusicAPI.shared.cloudEntries()
-            try MusicProviderContext.shared.check(ticket)
-            let items = try entries.map { entry -> CloudSongItem in
-                if let song = entry.song { return .init(track: try register(song), fileSize: 0) }
-                let id = Self.identifier(provider: .qq, kind: "cloudFile", value: entry.fileID)
-                return try Self.decode(CloudSongItem.self, ["songId": id, "songName": entry.fileName])
-            }
-            return .init(data: items, hasMore: false, size: nil, maxSize: nil)
-        }
+    func cloudSongs() async throws -> CloudResponse {
         guard provider == .kugou else { throw MusicProviderError.unsupported }
         let ticket = MusicProviderContext.shared.ticket
         let library = try await KugouMusicAPI.shared.cloudLibrary()
@@ -1016,21 +680,6 @@ final class PlatformMusicAPI {
             try MusicProviderContext.shared.check(ticket)
             return response
         }
-        if provider == .bodian {
-            guard let musicID = item.bodian?.musicID else { throw MusicProviderError.missingTrack }
-            let response = try await BodianMusicAPI.shared.lyric(musicID: musicID)
-            try MusicProviderContext.shared.check(ticket)
-            return response
-        }
-        if provider == .qq {
-            guard let mid = item.qqMid else { throw MusicProviderError.missingTrack }
-            let lyrics = try await QQMusicAPI.shared.lyric(songmid: mid)
-            try MusicProviderContext.shared.check(ticket)
-            let original = lyrics.original ?? ""
-            var object: [String: Any] = ["lrc": ["lyric": original], "nolyric": original.isEmpty]
-            if let translated = lyrics.translation { object["tlyric"] = ["lyric": translated] }
-            return try Self.decode(LyricResponse.self, object)
-        }
         let raw = await KugouMusicAPI.shared.lyric(song: item)
         try MusicProviderContext.shared.check(ticket)
         return try Self.decode(LyricResponse.self, ["lrc": ["lyric": raw], "nolyric": raw.isEmpty])
@@ -1048,7 +697,7 @@ extension PlatformMusicAPI {
         return (artist.name, try tracks(page.items.compactMap(QishuiMusicAPI.song)), page.hasMore)
     }
 
-    func artistAlbums(id: Int, limit: Int, offset: Int) async throws -> NeteaseAPI.ArtistAlbumsResponse {
+    func artistAlbums(id: Int, limit: Int, offset: Int) async throws -> ArtistAlbumsResponse {
         guard provider.supports(.artistAlbums) else { throw MusicProviderError.unsupported }
         guard let artist = catalog.artists[id], source(artist.source) == provider else { throw MusicProviderError.missingTrack }
         let ticket = MusicProviderContext.shared.ticket
@@ -1058,18 +707,10 @@ extension PlatformMusicAPI {
             let page = try await QishuiMusicAPI.shared.artistContent(artist.id, kind: .albums, limit: limit, offset: offset)
             items = page.items.compactMap(QishuiMusicAPI.albumMetadata)
             hasMore = page.hasMore
-        } else if provider == .bodian {
-            let page = try await BodianMusicAPI.shared.artistAlbums(artist.id, limit: limit, offset: offset)
-            items = page.albums
-            hasMore = page.hasMore
         } else {
             let fetched: [ProviderAlbum]
-            if provider == .qq {
-                fetched = try await QQMusicAPI.shared.artistAlbums(mid: artist.id, name: artist.name, limit: offset + limit + 1)
-            } else {
-                fetched = try await KugouMusicAPI.shared.searchAlbums(keyword: artist.name, limit: offset + limit)
-                    .filter { $0.artistName.localizedCaseInsensitiveContains(artist.name) }
-            }
+            fetched = try await KugouMusicAPI.shared.searchAlbums(keyword: artist.name, limit: offset + limit)
+                .filter { $0.artistName.localizedCaseInsensitiveContains(artist.name) }
             items = Array(fetched.dropFirst(offset).prefix(limit))
             hasMore = fetched.count > offset + limit
         }
@@ -1103,28 +744,6 @@ extension PlatformMusicAPI {
             let detail = try Self.decode(AlbumDetail.self, object)
             return .init(album: detail, songs: try tracks(songs))
         }
-        if provider == .bodian {
-            let (metadata, artist, description, songs) = try await BodianMusicAPI.shared.albumDetail(item.id)
-            try MusicProviderContext.shared.check(ticket)
-            if let metadata { catalog.albums[id] = metadata }
-            var object: [String: Any] = ["id": id, "name": metadata?.name ?? item.name, "size": songs.count,
-                "picUrl": (metadata?.coverURL ?? item.coverURL)?.absoluteString ?? "", "description": description,
-                "publishTime": metadata?.releaseDateMS ?? 0]
-            if let artist {
-                let artistID = Self.identifier(provider: .bodian, kind: "artist", value: artist.id)
-                if catalog.artists[artistID] == nil { catalog.artists[artistID] = artist }
-                object["artist"] = ["id": artistID, "name": artist.name, "picUrl": artist.coverURL?.absoluteString ?? ""]
-            }
-            persist()
-            let detail = try Self.decode(AlbumDetail.self, object)
-            return .init(album: detail, songs: try tracks(songs))
-        }
-        if provider == .qq {
-            let songs = try await QQMusicAPI.shared.albumSongs(mid: item.id)
-            try MusicProviderContext.shared.check(ticket)
-            let detail = try Self.decode(AlbumDetail.self, ["id": id, "name": item.name, "picUrl": item.coverURL?.absoluteString ?? "", "size": songs.count])
-            return .init(album: detail, songs: try tracks(songs))
-        }
         let songs = try await KugouMusicAPI.shared.albumSongs(album: item)
         try MusicProviderContext.shared.check(ticket)
         let detail = try Self.decode(AlbumDetail.self, ["id": id, "name": item.name, "picUrl": item.coverURL?.absoluteString ?? "", "size": songs.count,
@@ -1141,21 +760,7 @@ extension PlatformMusicAPI {
             return page
         }
         let comments: [ProviderSongComment], total: Int
-        if provider == .bodian {
-            guard let musicID = item.bodian?.musicID else { throw MusicProviderError.missingTrack }
-            let page = try await BodianMusicAPI.shared.comments(musicID: musicID, sort: sort,
-                                                                page: offset / BodianMusicAPI.commentPageSize + 1)
-            try MusicProviderContext.shared.check(ticket)
-            let mapped: [[String: Any]] = page.comments.map { comment in
-                ["commentId": comment.id, "content": comment.content, "time": comment.time.timeIntervalSince1970 * 1000,
-                 "likedCount": comment.likedCount, "user": ["userId": 0, "nickname": comment.nickname, "avatarUrl": comment.avatarURL?.absoluteString ?? ""]]
-            }
-            return try Self.decode(SongCommentsPage.self, ["comments": mapped, "hotComments": mapped, "total": page.total, "more": page.more])
-        }
-        if provider == .qq {
-            let page = try await QQMusicAPI.shared.comments(songID: item.id, limit: limit, pagenum: offset / max(1, limit))
-            comments = page.comments; total = page.total
-        } else {
+        do {
             let page = try await KugouMusicAPI.shared.comments(mixSongID: item.kugouAlbumAudioId ?? "", hash: item.kugouHash, page: offset / max(1, limit) + 1, limit: limit)
             comments = page.comments; total = page.total
         }
@@ -1169,8 +774,7 @@ extension PlatformMusicAPI {
 }
 
 extension PlatformMusicAPI {
-    /// Supplies the existing home shelves without inventing another page or
-    /// passing external accounts into NetEase's homepage transport.
+    /// Supplies the existing home shelves without inventing another page.
     func homeDiscovery() async throws -> [HomeDiscoverySlot: HomeDiscoveryContent] {
         let ticket = MusicProviderContext.shared.ticket
         if provider == .qishui {
@@ -1180,20 +784,7 @@ extension PlatformMusicAPI {
             return [.radios: .playlists(try radios.map { try playlist($0) })]
         }
         if provider == .kugou { return try await kugouHomeDiscovery(ticket: ticket) }
-        if provider == .bodian { return try await bodianHomeDiscovery(ticket: ticket) }
-        async let playlists = try? recommendedPlaylists(limit: 30)
-        async let songs = try? recommendations()
-        async let radios = try? qqHomeRadios()
-        async let newSongs = try? qqHomeNewSongs()
-        let result = await (playlists, songs, radios, newSongs)
-        try MusicProviderContext.shared.check(ticket)
-        guard result.0 != nil || result.1 != nil else { throw URLError(.cannotLoadFromNetwork) }
-        var content: [HomeDiscoverySlot: HomeDiscoveryContent] = [:]
-        if let playlists = result.0 { content[.playlists] = .playlists(playlists) }
-        if let songs = result.1 { content[.trending] = .songs(songs) }
-        if let radios = result.2 { content[.radios] = .playlists(radios) }
-        if let newSongs = result.3 { content[.newSongs] = .songs(newSongs) }
-        return content
+        throw MusicProviderError.unsupported
     }
 
     /// 酷狗首页：近期热播用“热门好歌精选”卡片，不再与每日推荐重复。
@@ -1217,40 +808,8 @@ extension PlatformMusicAPI {
         return content
     }
 
-    /// 波点首页：按 `service/home/index` 的模块顺序取单曲与歌单栏位。
-    private func bodianHomeDiscovery(ticket: UUID) async throws -> [HomeDiscoverySlot: HomeDiscoveryContent] {
-        let sections = try await BodianMusicAPI.shared.homeSections()
-        try MusicProviderContext.shared.check(ticket)
-        var content: [HomeDiscoverySlot: HomeDiscoveryContent] = [:]
-        for section in sections {
-            guard let slot = HomeDiscoverySlot.bodian(moduleType: section.type), content[slot] == nil else { continue }
-            switch section.content {
-            case .songs(let songs): content[slot] = .songs(try tracks(songs))
-            case .playlists(let lists):
-                var seen = Set<Int>()
-                content[slot] = .playlists(try lists.map { try playlist($0) }.filter { seen.insert($0.id).inserted })
-            }
-        }
-        guard !content.isEmpty else { throw URLError(.cannotLoadFromNetwork) }
-        return content
-    }
 
-    private func qqHomeNewSongs() async throws -> [Track] {
-        guard provider == .qq else { throw MusicProviderError.unsupported }
-        let ticket = MusicProviderContext.shared.ticket
-        let songs = try await QQMusicAPI.shared.newSongs()
-        try MusicProviderContext.shared.check(ticket)
-        return try tracks(songs)
-    }
 
-    private func qqHomeRadios() async throws -> [PlaylistSummary] {
-        guard provider == .qq else { throw MusicProviderError.unsupported }
-        guard QQMusicAuth.shared.isLoggedIn else { return [] }
-        let ticket = MusicProviderContext.shared.ticket
-        let items = try await QQMusicAPI.shared.radios()
-        try MusicProviderContext.shared.check(ticket)
-        return try items.map { try playlist($0) }
-    }
 }
 
 extension PlatformMusicAPI {
@@ -1419,101 +978,19 @@ extension PlatformMusicAPI {
         }
     }
 
-    func createQQPlaylist(name: String, isPrivate: Bool) async throws -> Int {
-        guard provider == .qq else { throw MusicProviderError.unsupported }
-        let ticket = MusicProviderContext.shared.ticket
-        let item = try await QQMusicAPI.shared.createPlaylist(name: name, isPrivate: isPrivate)
-        try MusicProviderContext.shared.check(ticket)
-        var pending = catalog.pendingCreated ?? [:]; pending[item.id] = item; catalog.pendingCreated = pending
-        let summary = try playlist(item, owned: true)
-        AccountStore.shared.insertCreatedPlaylist(summary)
-        return summary.id
-    }
-    func deleteQQPlaylist(id: Int) async throws {
-        guard provider == .qq, let item = catalog.playlists[id], item.source == .qq else { throw MusicProviderError.missingTrack }
-        let ticket = MusicProviderContext.shared.ticket
-        try await QQMusicAPI.shared.deletePlaylist(tid: item.id)
-        try MusicProviderContext.shared.check(ticket)
-        catalog.pendingCreated?[item.id] = nil
-        catalog.playlists[id] = nil
-        persist()
-        AccountStore.shared.removeCreatedPlaylist(id: id)
-    }
 
     func renamePlaylist(id: Int, name: String) async throws -> String {
         switch provider {
-        case .qq: return try await renameQQPlaylist(id: id, name: name)
         case .qishui: return try await renameQishuiPlaylist(id: id, name: name)
         case .kugou: return try await renameKugouPlaylist(id: id, name: name)
-        case .bodian: return try await renameBodianPlaylist(id: id, name: name)
-        case .netease: throw MusicProviderError.unsupported
         }
     }
 
-    func renameQQPlaylist(id: Int, name: String) async throws -> String {
-        guard provider == .qq, var item = catalog.playlists[id], item.source == .qq else { throw MusicProviderError.missingTrack }
-        let ticket = MusicProviderContext.shared.ticket
-        let verified = try await QQMusicAPI.shared.renamePlaylist(tid: item.id, name: name)
-        try MusicProviderContext.shared.check(ticket)
-        item.name = verified
-        catalog.playlists[id] = item
-        catalog.pendingCreated?[item.id]?.name = verified
-        persist()
-        AccountStore.shared.renameCreatedPlaylist(id: id, name: verified)
-        return verified
-    }
 
-    func updateQQPlaylistTracks(id: Int, trackIDs: [Int], adding: Bool) async throws {
-        guard provider == .qq, let item = catalog.playlists[id], item.source == .qq else { throw MusicProviderError.missingTrack }
-        let ticket = MusicProviderContext.shared.ticket
-        let songs = try trackIDs.map(song)
-        if item.id == QQMusicAPI.qqLikedPlaylistID, !adding, let song = songs.first, songs.count == 1, let mid = song.qqMid {
-            try await QQMusicAPI.shared.like(songID: song.id, songmid: mid, liked: false)
-        } else {
-            try await QQMusicAPI.shared.updatePlaylistTracks(tid: item.id, songIDs: songs.map(\.id), adding: adding)
-        }
-        try MusicProviderContext.shared.check(ticket)
-        AccountStore.shared.invalidateLibrary()
-    }
 
-    func subscribeQQPlaylist(id: Int, subscribe: Bool) async throws {
-        guard provider == .qq, let item = catalog.playlists[id], item.source == .qq, item.isQQRadio != true, !catalog.charts.contains(id), item.id > 0 else { throw MusicProviderError.missingTrack }
-        guard item.isOwned != true else { throw ProviderRequestError.unknown("不能收藏自己创建的歌单") }
-        let ticket = MusicProviderContext.shared.ticket
-        try await QQMusicAPI.shared.subscribePlaylist(id: item.id, subscribe: subscribe)
-        try MusicProviderContext.shared.check(ticket)
-        var updated = item; updated.isSubscribed = subscribe
-        catalog.playlists[id] = updated; persist()
-    }
-    func qqAlbumSubscribed(id: Int) async throws -> Bool {
-        guard provider == .qq, let album = catalog.albums[id], album.source == .qq else { throw MusicProviderError.missingTrack }
-        let ticket = MusicProviderContext.shared.ticket
-        let subscribed = try await QQMusicAPI.shared.albumSubscribed(mid: album.id)
-        try MusicProviderContext.shared.check(ticket)
-        return subscribed
-    }
 
-    func subscribeQQAlbum(id: Int, subscribe: Bool) async throws {
-        guard provider == .qq, let album = catalog.albums[id], album.source == .qq else { throw MusicProviderError.missingTrack }
-        let ticket = MusicProviderContext.shared.ticket
-        try await QQMusicAPI.shared.subscribeAlbum(mid: album.id, subscribe: subscribe)
-        try MusicProviderContext.shared.check(ticket)
-    }
 
-    func qqArtistFollowed(id: Int) async throws -> Bool {
-        guard provider == .qq, let artist = catalog.artists[id], artist.source == .qq else { throw MusicProviderError.missingTrack }
-        let ticket = MusicProviderContext.shared.ticket
-        let followed = try await QQMusicAPI.shared.artistFollowed(mid: artist.id, name: artist.name)
-        try MusicProviderContext.shared.check(ticket)
-        return followed
-    }
 
-    func followQQArtist(id: Int, follow: Bool) async throws {
-        guard provider == .qq, let artist = catalog.artists[id], artist.source == .qq else { throw MusicProviderError.missingTrack }
-        let ticket = MusicProviderContext.shared.ticket
-        try await QQMusicAPI.shared.followArtist(mid: artist.id, follow: follow, name: artist.name)
-        try MusicProviderContext.shared.check(ticket)
-    }
 
     func createQishuiPlaylist(name: String, isPrivate: Bool) async throws -> Int {
         guard provider == .qishui else { throw MusicProviderError.unsupported }
@@ -1636,33 +1113,7 @@ extension PlatformMusicAPI {
         return artists
     }
 
-    func likedQQAlbums() async throws -> [AlbumSummary] {
-        guard provider == .qq else { throw MusicProviderError.unsupported }
-        let ticket = MusicProviderContext.shared.ticket
-        let albums = try await QQMusicAPI.shared.favoriteAlbums()
-        try MusicProviderContext.shared.check(ticket)
-        let result = try albums.map { item in
-            let id = Self.identifier(provider: .qq, kind: "album", value: item.id)
-            catalog.albums[id] = item
-            return try Self.decode(AlbumSummary.self, ["id": id, "name": item.name, "artist": ["name": item.artistName],
-                "picUrl": item.coverURL?.absoluteString ?? "", "size": item.trackCount ?? 0])
-        }
-        persist()
-        return result
-    }
 
-    func followedQQArtists() async throws -> [ArtistSummary] {
-        guard provider == .qq else { throw MusicProviderError.unsupported }
-        let ticket = MusicProviderContext.shared.ticket
-        let artists = try await QQMusicAPI.shared.followedArtists()
-        try MusicProviderContext.shared.check(ticket)
-        let result = try artists.map { item in
-            let id = Self.identifier(provider: .qq, kind: "artist", value: item.id)
-            catalog.artists[id] = item
-            return try Self.decode(ArtistSummary.self, ["id": id, "name": item.name, "picUrl": item.coverURL?.absoluteString ?? "", "followed": true])
-        }
-        persist(); return result
-    }
 }
 
 
@@ -1682,153 +1133,16 @@ extension PlatformMusicAPI {
 }
 
 extension PlatformMusicAPI {
-    func bodianCollectedAlbums() async throws -> [AlbumSummary] {
-        guard provider == .bodian else { throw MusicProviderError.unsupported }
-        let ticket = MusicProviderContext.shared.ticket
-        let items = try await BodianMusicAPI.shared.collectedAlbums()
-        try MusicProviderContext.shared.check(ticket)
-        return try registerProviderAlbums(items, provider: .bodian)
-    }
 
-    /// Only the account's own lists and 「我喜欢」 accept edits.
-    func updateBodianPlaylistTracks(id: Int, trackIDs: [Int], adding: Bool) async throws {
-        guard provider == .bodian, let item = catalog.playlists[id], item.source == .bodian,
-              let reference = item.bodian, BodianMusicAPI.shared.isLoggedIn,
-              item.ownerID == BodianMusicAPI.shared.userID || isFavoritesPlaylist(item) else { throw MusicProviderError.unsupported }
-        let remoteIDs = try trackIDs.map { trackID -> String in
-            let song = try song(trackID)
-            guard let musicID = song.bodian?.musicID else { throw MusicProviderError.missingTrack }
-            return musicID
-        }
-        let ticket = MusicProviderContext.shared.ticket
-        try await BodianMusicAPI.shared.editPlaylist(reference.playlistID, musicIDs: remoteIDs, adding: adding)
-        try MusicProviderContext.shared.check(ticket)
-        AccountStore.shared.invalidateLibrary()
-    }
 }
 
 extension PlatformMusicAPI {
-    fileprivate func bodianSearch(_ keyword: String, type: NeteaseAPI.SearchType, limit: Int, offset: Int,
-                                  ticket: UUID) async throws -> NeteaseAPI.SearchResult {
-        let api = BodianMusicAPI.shared
-        switch type {
-        case .songs:
-            let page = try await api.searchSongs(keyword: keyword, limit: limit, offset: offset)
-            try MusicProviderContext.shared.check(ticket)
-            return .init(songs: try tracks(page.songs), albums: nil, artists: nil, playlists: nil,
-                         songCount: page.total, albumCount: nil, artistCount: nil, playlistCount: nil)
-        case .albums:
-            let page = try await api.searchAlbums(keyword: keyword, limit: limit, offset: offset)
-            try MusicProviderContext.shared.check(ticket)
-            return .init(songs: nil, albums: try registerProviderAlbums(page.albums, provider: .bodian), artists: nil, playlists: nil,
-                         songCount: nil, albumCount: page.total, artistCount: nil, playlistCount: nil)
-        case .artists:
-            let page = try await api.searchArtists(keyword: keyword, limit: limit, offset: offset)
-            try MusicProviderContext.shared.check(ticket)
-            return .init(songs: nil, albums: nil, artists: try registerProviderArtists(page.artists, provider: .bodian), playlists: nil,
-                         songCount: nil, albumCount: nil, artistCount: page.total, playlistCount: nil)
-        case .playlists:
-            let page = try await api.searchPlaylists(keyword: keyword, limit: limit, offset: offset)
-            try MusicProviderContext.shared.check(ticket)
-            return .init(songs: nil, albums: nil, artists: nil, playlists: try page.playlists.map { try playlist($0) },
-                         songCount: nil, albumCount: nil, artistCount: nil, playlistCount: page.total)
-        }
-    }
 
-    func bodianCategoryPlaylists(id: Int, limit: Int, offset: Int) async throws -> (playlists: [PlaylistSummary], hasMore: Bool) {
-        let ticket = MusicProviderContext.shared.ticket
-        let page = try await BodianMusicAPI.shared.categoryPlaylists(id, limit: limit, offset: offset)
-        try MusicProviderContext.shared.check(ticket)
-        return (try page.playlists.map { try playlist($0) }, page.hasMore)
-    }
 
-    func createBodianPlaylist(name: String, isPrivate: Bool) async throws -> Int {
-        guard provider == .bodian else { throw MusicProviderError.unsupported }
-        let ticket = MusicProviderContext.shared.ticket
-        let item = try await BodianMusicAPI.shared.createPlaylist(name: name, isPrivate: isPrivate)
-        try MusicProviderContext.shared.check(ticket)
-        var pending = catalog.pendingCreated ?? [:]; pending[item.id] = item; catalog.pendingCreated = pending
-        let summary = try playlist(item, owned: true)
-        AccountStore.shared.insertCreatedPlaylist(summary)
-        return summary.id
-    }
 
-    /// The account's own lists other than 「我喜欢」.
-    private func ownedBodianPlaylist(_ id: Int) throws -> ProviderPlaylist {
-        guard provider == .bodian, let item = catalog.playlists[id], item.source == .bodian, let reference = item.bodian,
-              reference.aiIndex == nil, reference.isChart != true, !isFavoritesPlaylist(item),
-              BodianMusicAPI.shared.isLoggedIn, item.ownerID == BodianMusicAPI.shared.userID else { throw MusicProviderError.unsupported }
-        return item
-    }
 
-    func deleteBodianPlaylist(id: Int) async throws {
-        let item = try ownedBodianPlaylist(id)
-        let ticket = MusicProviderContext.shared.ticket
-        try await BodianMusicAPI.shared.deletePlaylist(item.bodian?.playlistID ?? "")
-        try MusicProviderContext.shared.check(ticket)
-        catalog.pendingCreated?[item.id] = nil
-        catalog.playlists[id] = nil
-        persist()
-        AccountStore.shared.removeCreatedPlaylist(id: id)
-    }
 
-    func renameBodianPlaylist(id: Int, name: String) async throws -> String {
-        var item = try ownedBodianPlaylist(id)
-        let ticket = MusicProviderContext.shared.ticket
-        let verified = try await BodianMusicAPI.shared.renamePlaylist(item.bodian?.playlistID ?? "", name: name)
-        try MusicProviderContext.shared.check(ticket)
-        item.name = verified
-        catalog.playlists[id] = item
-        catalog.pendingCreated?[item.id]?.name = verified
-        persist()
-        AccountStore.shared.renameCreatedPlaylist(id: id, name: verified)
-        return verified
-    }
 
-    func setBodianCollection(_ kind: BodianMusicAPI.CollectionKind, id: Int, saved: Bool) async throws {
-        guard provider == .bodian else { throw MusicProviderError.unsupported }
-        let remoteID: String
-        var source: Int?
-        switch kind {
-        case .playlist:
-            guard let item = catalog.playlists[id], item.source == .bodian, let reference = item.bodian,
-                  reference.aiIndex == nil, reference.isChart != true, !isFavoritesPlaylist(item),
-                  item.ownerID != BodianMusicAPI.shared.userID else { throw MusicProviderError.unsupported }
-            remoteID = reference.playlistID
-            source = reference.source
-        case .album:
-            guard let item = catalog.albums[id], item.source == .bodian else { throw MusicProviderError.missingTrack }
-            remoteID = item.id
-        case .artist:
-            guard let item = catalog.artists[id], item.source == .bodian, !item.id.isEmpty else { throw MusicProviderError.missingTrack }
-            remoteID = item.id
-        }
-        let ticket = MusicProviderContext.shared.ticket
-        try await BodianMusicAPI.shared.setCollected(kind, id: remoteID, source: source, saved: saved)
-        try MusicProviderContext.shared.check(ticket)
-        if kind == .playlist, var item = catalog.playlists[id] { item.isSubscribed = saved; catalog.playlists[id] = item; persist() }
-        SidebarResources.libraryChanged()
-    }
 
-    func bodianAlbumCollected(id: Int) async throws -> Bool? {
-        guard provider == .bodian, let item = catalog.albums[id], item.source == .bodian else { throw MusicProviderError.missingTrack }
-        let ticket = MusicProviderContext.shared.ticket
-        let state = try await BodianMusicAPI.shared.isAlbumCollected(item.id)
-        try MusicProviderContext.shared.check(ticket)
-        return state
-    }
 
-    func bodianFollowedArtists() async throws -> [ArtistSummary] {
-        guard provider == .bodian else { throw MusicProviderError.unsupported }
-        let ticket = MusicProviderContext.shared.ticket
-        let items = try await BodianMusicAPI.shared.followedArtists()
-        try MusicProviderContext.shared.check(ticket)
-        let result = try items.map { item in
-            let id = Self.identifier(provider: .bodian, kind: "artist", value: item.id)
-            catalog.artists[id] = item
-            return try Self.decode(ArtistSummary.self, ["id": id, "name": item.name, "picUrl": item.coverURL?.absoluteString ?? "", "followed": true])
-        }
-        persist()
-        return result
-    }
 }

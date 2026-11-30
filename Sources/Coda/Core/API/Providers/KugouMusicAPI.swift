@@ -2141,7 +2141,7 @@ final class KugouMusicAPI {
         let credentials = libraryCredentials
         let uid = credentials["userid"] ?? credentials["user_id"] ?? ""
         let token = credentials["token"] ?? ""
-        guard !uid.isEmpty, !token.isEmpty else { throw NeteaseAPIError.needLogin }
+        guard !uid.isEmpty, !token.isEmpty else { throw MusicAPIError.needLogin }
         return (credentials, uid, token)
     }
 

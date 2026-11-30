@@ -15,7 +15,7 @@ final class PlaylistArtworkStore {
         let key = Key(id: id, authentication: MusicProviderContext.shared.authenticationKey)
         if let entry = cached[key], Date().timeIntervalSince(entry.date) < 300 { return entry.url }
         if let task = pending[key] { return await task.value }
-        let task = Task { try? await NeteaseAPI.playlistCover(id: id) }
+        let task = Task { try? await PlatformMusicAPI.shared.playlistDetail(id: id).playlist.coverURL }
         pending[key] = task
         let result = await task.value
         pending[key] = nil

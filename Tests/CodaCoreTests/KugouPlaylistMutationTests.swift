@@ -52,7 +52,7 @@ struct KugouPlaylistMutationTests {
         #expect(MusicProvider.kugou.supports(.playlistTrackAddition))
         #expect(MusicProvider.kugou.supports(.playlistSubscriptions))
         #expect(MusicProvider.kugou.supports(.playlistChanges))
-        #expect(MusicProvider.qq.supports(.playlistTrackAddition))
+        #expect(MusicProvider.qishui.supports(.playlistTrackAddition))
     }
 
     @Test @MainActor func pendingPlaylistDisappearsWhenCloudReturnsItsRealID() {

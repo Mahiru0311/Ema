@@ -200,11 +200,11 @@ public final class CarPlayConnector: NSObject {
 
         let fm = CPListTemplate(title: "漫游", sections: [])
         fm.tabImage = UIImage(systemName: "dot.radiowaves.left.and.right")
-        fm.emptyViewTitleVariants = [String(localized: "请先登录网易云音乐")]
+        fm.emptyViewTitleVariants = [String(localized: "请先登录")]
 
         let library = CPListTemplate(title: "我的", sections: [])
         library.tabImage = UIImage(systemName: "person.crop.circle")
-        library.emptyViewTitleVariants = [String(localized: "请先登录网易云音乐")]
+        library.emptyViewTitleVariants = [String(localized: "请先登录")]
 
         self.recommendTab = recommend
         self.curatedTab = curated
@@ -357,33 +357,22 @@ public final class CarPlayConnector: NSObject {
 
     // MARK: - Data loading
 
-    /// The Recommend tab's section order matches `HomeView.loadedBody` 1:1.
-    private static let homeToplistWhitelist: Set<Int> = [
-        19_723_756, 3_779_629, 2_884_035, 3_778_678, 60_198
-    ]
-
     /// Loads all four tabs' data into an independent snapshot in parallel.
     /// The last three fetchers are guarded by `loggedIn` so logged-out callers don't hit a guaranteed 401.
     private func loadAllTabs(into content: CarPlayContentStore, loggedIn: Bool) async {
         if DownloadManager.shared.network.isKnown && !DownloadManager.shared.network.connected {
             await content.fetchDailyTracks(loggedIn: loggedIn)
             await content.fetchRecentsTracks(loggedIn: loggedIn)
-            await content.fetchCloudTracks(loggedIn: loggedIn)
             return
         }
         async let r: Void = content.fetchRecommendPlaylists(loggedIn: loggedIn)
-        async let c: Void = content.fetchCuratedPlaylists()
-        async let o: Void = content.fetchOfficialPlaylists()
-        async let ch: Void = content.fetchChinesePlaylists()
         async let t: Void = content.fetchToplists()
         async let d: Void = content.fetchDailyTracks(loggedIn: loggedIn)
         async let e: Void = content.fetchRecentsTracks(loggedIn: loggedIn)
-        async let l: Void = content.fetchCloudTracks(loggedIn: loggedIn)
-        async let rd: Void = content.fetchRadarPlaylists(loggedIn: loggedIn)
         async let al: Void = content.fetchNewAlbums()
         async let ar: Void = content.fetchTopArtists()
 
-        _ = await (r, c, o, ch, t, d, e, l, rd, al, ar)
+        _ = await (r, t, d, e, al, ar)
     }
 
     /// Only the latest batch of requests is allowed to commit, so cold-start or account-switch races can't let an older account's data clobber a newer one.
@@ -421,12 +410,11 @@ public final class CarPlayConnector: NSObject {
     }
 
     /// Refreshes the Recommend tab's sections, matching `App HomeView.loadedBody` exactly:
-    /// 1. Today's picks (feature cards: Daily / Personal FM / Heartbeat) — login-only
+    /// 1. Today's picks (feature cards: Daily / Personal FM) — login-only
     /// 2. Recommended playlists
-    /// 3. Radar playlists — login-only
-    /// 4. Toplists (5 fixed IDs, same as the App)
-    /// 5. New albums
-    /// 6. Recommended artists
+    /// 3. Toplists (the current provider's charts)
+    /// 4. New albums
+    /// 5. Recommended artists
     private func updateRecommendTab() {
         guard let recommendTab else { return }
         var sections: [CPListSection] = []
@@ -447,20 +435,9 @@ public final class CarPlayConnector: NSObject {
             }
         ))
 
-        // 3. Radar playlists — login-only
-        if loggedIn, !content.radarPlaylists.isEmpty {
-            sections.append(contentsOf: CarPlayTemplateFactory.radarPlaylistSections(
-                content.radarPlaylists,
-                onTap: { [weak self] radar in self?.pushRadarPlaylist(radar) }
-            ))
-        }
-
-        // 4. Toplists (5 entries, filtered with the same whitelist App HomeView uses).
-        let homeToplists = content.toplists.filter {
-            Self.homeToplistWhitelist.contains($0.id)
-        }
-        if !homeToplists.isEmpty {
-            let toplistItems = homeToplists.map { toplist -> CPListItem in
+        // 3. Toplists (the current provider's charts).
+        if !content.toplists.isEmpty {
+            let toplistItems = content.toplists.map { toplist -> CPListItem in
                 let item = CPListItem(text: toplist.name, detailText: toplist.updateFrequency)
                 item.accessoryType = .none
                 item.handler = { [weak self] _, completion in
@@ -473,7 +450,7 @@ public final class CarPlayConnector: NSObject {
             sections.append(CPListSection(items: toplistItems, header: "排行榜", sectionIndexTitle: nil))
         }
 
-        // 5. New albums
+        // 4. New albums
         if !content.newAlbums.isEmpty {
             sections.append(contentsOf: CarPlayTemplateFactory.newAlbumSections(
                 content.newAlbums,
@@ -481,7 +458,7 @@ public final class CarPlayConnector: NSObject {
             ))
         }
 
-        // 6. Recommended artists
+        // 5. Recommended artists
         if !content.topArtists.isEmpty {
             sections.append(contentsOf: CarPlayTemplateFactory.topArtistSections(
                 content.topArtists,
@@ -498,74 +475,21 @@ public final class CarPlayConnector: NSObject {
     /// Tap handler for the Recommend tab's top feature rows:
     /// - Daily → push the tracks list (reuses the Library tab's .daily entry)
     /// - Personal FM → start FM
-    /// - Heartbeat → use `likedSongsPlaylist` + `likedTrackIDs` to drive `intelligenceList` (same as HomeView)
     private func handleRecommendFeatureTap(_ feature: CarPlayRecommendFeature) {
         switch feature {
         case .daily:
             pushLibraryEntry(.daily, liked: nil)
         case .fm:
             PlayerService.shared.startFM()
-        case .heartbeat:
-            startHeartbeatMode()
         }
     }
 
-    /// Heartbeat mode: pick one random liked track as a seed, then ask
-    /// `intelligenceList` for a similar queue. Copied from `HomeView.startHeartbeatMode`
-    /// so we don't have to expose HomeView to CarPlay.
-    private func startHeartbeatMode() {
-        let account = AccountStore.shared
-        guard let likedList = account.likedSongsPlaylist else {
-            ToastCenter.shared.show(String(localized: "未找到我喜欢的音乐"))
-            return
-        }
-        Task {
-            guard let seed = account.likedTrackIDs.randomElement() else {
-                ToastCenter.shared.show(String(localized: "先收藏一些喜欢的歌曲吧"))
-                return
-            }
-            do {
-                let tracks = try await NeteaseAPI.intelligenceList(songID: seed, playlistID: likedList.id)
-                guard !tracks.isEmpty else {
-                    ToastCenter.shared.show(String(localized: "心动模式暂时不可用"))
-                    return
-                }
-                PlayerService.shared.play(
-                    tracks: tracks,
-                    source: .playlist(likedList.id),
-                    context: .heartbeat
-                )
-                ToastCenter.shared.show(String(localized: "已开启心动模式"))
-            } catch {
-                ToastCenter.shared.show(error.localizedDescription)
-            }
-        }
-    }
-
-    /// Refreshes the Curated tab's sections: high-quality + hot + toplists + official + Chinese playlists.
-    /// Mirrors the category explore categories in the App (All / Featured / Toplists / Official / Chinese).
+    /// Refreshes the Curated tab's sections: the current provider's toplists.
+    /// The NetEase-only curated shelves (high-quality / hot / official / Chinese
+    /// playlists) have no Kugou/Qishui equivalent and were removed.
     private func updateCuratedTab() {
         guard let curatedTab else { return }
-        var sections = CarPlayTemplateFactory.playlistSections(
-            content.highQualityPlaylists,
-            onPlaylistTap: { [weak self] playlist in
-                self?.pushPlaylistDetail(playlist)
-            }
-        )
-        if !content.hotPlaylists.isEmpty {
-            let hotItems = content.hotPlaylists.map { playlist -> CPListItem in
-                let item = CPListItem(text: playlist.name, detailText: nil)
-                item.accessoryType = .none
-                item.handler = { [weak self] _, completion in
-                    self?.pushPlaylistDetail(playlist)
-                    completion()
-                }
-                CarPlayTemplateFactory.fillArtwork(item, from: playlist.coverURL)
-                return item
-            }
-            sections.append(CPListSection(items: hotItems, header: "热门歌单", sectionIndexTitle: nil))
-        }
-        // Toplists get their own section below.
+        var sections: [CPListSection] = []
         if !content.toplists.isEmpty {
             let toplistItems = content.toplists.map { toplist -> CPListItem in
                 let item = CPListItem(text: toplist.name, detailText: toplist.updateFrequency)
@@ -579,25 +503,8 @@ public final class CarPlayConnector: NSObject {
             }
             sections.append(CPListSection(items: toplistItems, header: "排行榜", sectionIndexTitle: nil))
         }
-        // Official playlists — backs the "Official" category in the App explore shelves.
-        if !content.officialPlaylists.isEmpty {
-            sections.append(contentsOf: CarPlayTemplateFactory.playlistSections(
-                content.officialPlaylists,
-                onPlaylistTap: { [weak self] playlist in self?.pushPlaylistDetail(playlist) },
-                header: "官方歌单"
-            ))
-        }
-        // Chinese playlists — backs the "Chinese" category in the App explore shelves.
-        if !content.chinesePlaylists.isEmpty {
-            sections.append(contentsOf: CarPlayTemplateFactory.playlistSections(
-                content.chinesePlaylists,
-                onPlaylistTap: { [weak self] playlist in self?.pushPlaylistDetail(playlist) },
-                header: "华语歌单"
-            ))
-        }
         curatedTab.updateSections(sections)
-        if content.highQualityPlaylists.isEmpty, content.hotPlaylists.isEmpty, content.toplists.isEmpty,
-           content.officialPlaylists.isEmpty, content.chinesePlaylists.isEmpty {
+        if content.toplists.isEmpty {
             curatedTab.emptyViewTitleVariants = ["暂无精选歌单"]
         }
     }
@@ -605,13 +512,13 @@ public final class CarPlayConnector: NSObject {
     /// Refreshes the Roaming tab on CarPlay. Logged-in users get the FM template
     /// with the currently playing track row plus the action button (Start Roaming /
     /// Next / Resume Roaming). Logged-out users see an empty view prompting them
-    /// to sign in to NetEase Music first.
+    /// to sign in first.
     private func updateFMTab() {
         guard let fmTab else { return }
         let loggedIn = AccountStore.shared.isLoggedIn
         if !loggedIn {
             fmTab.updateSections([])
-            fmTab.emptyViewTitleVariants = [String(localized: "请先登录网易云音乐")]
+            fmTab.emptyViewTitleVariants = [String(localized: "请先登录")]
             return
         }
         let player = PlayerService.shared
@@ -628,11 +535,11 @@ public final class CarPlayConnector: NSObject {
     /// What happens when the driver taps the FM tab's action button, depending
     /// on what the player is doing right now:
     /// - FM mode is off entirely → fire `startFM()` to begin a fresh roaming
-    ///   session (fetches recommendations from NetEase and starts playing).
+    ///   session (fetches recommendations from the current provider and starts playing).
     /// - FM mode is on and we're playing → skip ahead via `fmNext()`. We
     ///   intentionally don't reuse `next()` here because FM doesn't use the
     ///   normal queue — its tracks are pulled one batch at a time from
-    ///   NetEase's recommendation API, and CPNowPlayingTemplate's built-in
+    ///   the recommendation API, and CPNowPlayingTemplate's built-in
     ///   "next" button doesn't know about that semantics. Putting the skip
     ///   right on the FM tab keeps the driver's intent obvious.
     /// - FM mode is on but we're paused → just resume with `togglePlayPause()`.
@@ -656,7 +563,7 @@ public final class CarPlayConnector: NSObject {
         let account = AccountStore.shared
         guard account.isLoggedIn else {
             libraryTab.updateSections([])
-            libraryTab.emptyViewTitleVariants = [String(localized: "请先登录网易云音乐")]
+            libraryTab.emptyViewTitleVariants = [String(localized: "请先登录")]
             return
         }
         let model = CarPlayLibraryModel(
@@ -682,7 +589,6 @@ public final class CarPlayConnector: NSObject {
             context = .playlist(id: liked.id, name: liked.name)
         case .daily: context = .daily
         case .recents: context = .recents
-        case .cloud: context = .cloud
         }
         pushTracks(title: entry.title, load: { [weak self] in
             await self?.fetchTracks(for: entry, liked: liked)
@@ -701,25 +607,10 @@ public final class CarPlayConnector: NSObject {
         case .recents:
             await content.fetchRecentsTracks(loggedIn: AccountStore.shared.isLoggedIn)
             return content.recentsTracks
-        case .cloud:
-            await content.fetchCloudTracks(loggedIn: AccountStore.shared.isLoggedIn)
-            return content.cloudTracks
         }
     }
 
-    // MARK: - Radar / album / artist detail
-
-    /// Recommend tab radar tap: `radar.id` is itself a playlist id, so it goes straight through `fetchPlaylistTracks`.
-    private func pushRadarPlaylist(_ radar: CarPlayRadarPlaylist) {
-        pushTracks(
-            title: radar.title,
-            load: { [weak self] in
-                guard let self else { return nil }
-                return await self.content.fetchPlaylistTracks(id: radar.id, name: radar.title)
-            },
-            context: .playlist(id: radar.id, name: radar.title)
-        )
-    }
+    // MARK: - Album / artist detail
 
     /// Recommend tab album tap: fetch album details, play the whole album or one song.
     private func pushAlbum(_ album: AlbumSummary) {

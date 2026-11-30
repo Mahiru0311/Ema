@@ -45,7 +45,7 @@ struct SidebarView: View {
             }
             if account.hasAuthCookie {
                 SidebarSection {
-                    if account.provider == .netease || account.likedSongsPlaylist != nil {
+                    if account.likedSongsPlaylist != nil {
                         row(.likedSongs, title: "我喜欢的音乐", icon: "heart.fill")
                     }
                     if account.provider.supports(.downloads) {
@@ -150,7 +150,10 @@ struct SidebarView: View {
                 guard !name.isEmpty else { return }
                 Task {
                     do {
-                        try await NeteaseAPI.createPlaylist(name: name, isPrivate: false)
+                        switch account.provider {
+                        case .kugou: _ = try await PlatformMusicAPI.shared.createKugouPlaylist(name: name, isPrivate: false)
+                        case .qishui: _ = try await PlatformMusicAPI.shared.createQishuiPlaylist(name: name, isPrivate: false)
+                        }
                         await account.refreshLibrary()
                         ToastCenter.shared.show(String(localized: "歌单已创建"))
                     } catch {
@@ -411,7 +414,7 @@ struct SidebarView: View {
         .contextMenu {
             Button("播放") {
                 Task {
-                    if let detail = try? await NeteaseAPI.playlistDetail(id: playlist.id) {
+                    if let detail = try? await PlatformMusicAPI.shared.playlistDetail(id: playlist.id) {
                         await playPlaylist(detail)
                     }
                 }
@@ -421,7 +424,10 @@ struct SidebarView: View {
                 Button("删除歌单", role: .destructive) {
                     Task {
                         do {
-                            try await NeteaseAPI.deletePlaylist(id: playlist.id)
+                            switch account.provider {
+                            case .kugou: try await PlatformMusicAPI.shared.deleteKugouPlaylist(id: playlist.id)
+                            case .qishui: try await PlatformMusicAPI.shared.deleteQishuiPlaylist(id: playlist.id)
+                            }
                             if selection == .playlist(playlist.id) { selection = .home }
                             await account.refreshLibrary()
                         } catch { ToastCenter.shared.show("删除失败：\(error.localizedDescription)") }
@@ -431,7 +437,10 @@ struct SidebarView: View {
                 Button("取消收藏") {
                     Task {
                         do {
-                            try await NeteaseAPI.subscribePlaylist(id: playlist.id, subscribe: false)
+                            switch account.provider {
+                            case .kugou: try await PlatformMusicAPI.shared.subscribeKugouPlaylist(id: playlist.id, subscribe: false)
+                            case .qishui: try await PlatformMusicAPI.shared.setQishuiCollection(.playlist, id: playlist.id, saved: false)
+                            }
                             await account.refreshLibrary()
                         } catch { ToastCenter.shared.show("取消收藏失败：\(error.localizedDescription)") }
                     }
@@ -440,15 +449,8 @@ struct SidebarView: View {
         }
     }
 
-    private func playPlaylist(_ detail: NeteaseAPI.PlaylistDetailResponse) async {
-        var tracks = detail.playlist.tracks
-        if tracks.count < detail.playlist.trackCount {
-            let ids = detail.playlist.trackIds.map(\.id)
-            if let full = try? await NeteaseAPI.songDetails(ids: Array(ids.prefix(1000))) {
-                tracks = full.songs
-            }
-        }
-        PlayerService.shared.play(tracks: tracks, source: .playlist(detail.playlist.id))
+    private func playPlaylist(_ detail: PlaylistDetailResponse) async {
+        PlayerService.shared.play(tracks: detail.playlist.tracks, source: .playlist(detail.playlist.id))
     }
 
 }
@@ -585,18 +587,14 @@ struct AccountDetailsView: View {
     @Environment(\.openLogin) private var openLogin
     @Environment(\.openDestination) private var openDestination
     private var layout = ProfileDetailLayout()
-    @State private var detailRefresh = PanelRefreshGate()
     @State private var recordsRefresh = PanelRefreshGate()
     @State private var displayedAccount: String?
     @State private var displayedRecordsKey = ""
     @State private var statisticsRevision = 0
     @State private var week = true
-    @State private var qqRankPeriod = 2
     @State private var records: [PlayRecordItem] = []
     @State private var isLoadingRecords = false
     @State private var recordError: String?
-    @State private var detail: NeteaseAPI.UserDetailResponse?
-    @State private var detailFailed = false
     @State private var isLoadingCollections = true
 
     private let rankingOnly: Bool
@@ -637,9 +635,6 @@ struct AccountDetailsView: View {
                                            circularArtwork: true, showsAvatar: false) {
                         profileActions
                     }
-                    if account.provider.supports(.accountSync) {
-                        SyncedLoginButtons().padding(.horizontal, layout.contentInset)
-                    }
                     PlayerClearanceSpacer()
                 }
                 #else
@@ -648,7 +643,6 @@ struct AccountDetailsView: View {
                         .foregroundStyle(.secondary)
                     Button("登录\(account.provider.name)", action: openLogin)
                         .buttonStyle(.borderedProminent)
-                    if account.provider.supports(.accountSync) { SyncedLoginButtons() }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 #endif
@@ -664,19 +658,17 @@ struct AccountDetailsView: View {
             // Playback reports invalidate statistics even inside their normal cache lifetime.
             statisticsRevision += 1
         }
-        .panelRefresh(key: "account:\(week):\(qqRankPeriod):\(account.libraryRevision):\(statisticsRevision)") { force in
+        .panelRefresh(key: "account:\(week):\(account.libraryRevision):\(statisticsRevision)") { force in
             if displayedAccount != MusicProviderContext.shared.authenticationKey {
                 displayedAccount = MusicProviderContext.shared.authenticationKey
-                detail = nil; records = []; detailFailed = false
-                detailRefresh.invalidate(); recordsRefresh.invalidate()
+                records = []
+                recordsRefresh.invalidate()
             }
-            async let profile: Void = loadDetail(force: force)
-            async let ranking: Void = loadRecords(force: force)
+            await loadRecords(force: force)
             await account.refreshLibrary(force: force)
             isLoadingCollections = account.likedAlbums.isEmpty && account.likedArtists.isEmpty
             await account.refreshSublists(force: force)
             isLoadingCollections = false
-            _ = await (profile, ranking)
         }
     }
 
@@ -702,17 +694,6 @@ struct AccountDetailsView: View {
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.tertiary)
                 .textSelection(.enabled)
-            if let stats = detail?.profile {
-                Text("\(stats.follows?.formatted() ?? "—") 关注 · \(stats.followeds?.formatted() ?? "—") 粉丝 · \(stats.playlistCount?.formatted() ?? "—") 歌单")
-                    .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if detailFailed {
-                Button("账户统计加载失败，点此重试") {
-                    Task { await loadDetail() }
-                }
-                .font(Theme.Typography.caption)
-            }
         } actions: {
             profileActions
         }
@@ -767,13 +748,7 @@ struct AccountDetailsView: View {
 
     @ViewBuilder
     private var listeningStatistics: some View {
-        if !account.provider.supports(.profileStatistics) { Text(account.provider.name) }
-        if let level = detail?.level {
-            Text("Lv.\(level)")
-        }
-        if let count = detail?.listenSongs {
-            Text("累计听歌 \(count.formatted()) 首")
-        }
+        Text(account.provider.name)
     }
 
     private var usesVerticalRanking: Bool {
@@ -810,29 +785,18 @@ struct AccountDetailsView: View {
 
     @ViewBuilder
     private var rankingPeriodPicker: some View {
-        if account.provider == .qq {
-            Picker("排行时间", selection: $qqRankPeriod) {
-                Text("日").tag(1)
-                Text("周").tag(2)
-                Text("月").tag(3)
-                Text("年").tag(4)
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 180)
-        } else {
-            Picker("排行时间", selection: $week) {
-                Text("最近一周").tag(true)
-                Text("全部时间").tag(false)
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 180)
+        Picker("排行时间", selection: $week) {
+            Text("最近一周").tag(true)
+            Text("全部时间").tag(false)
         }
+        .pickerStyle(.segmented)
+        .frame(width: 180)
     }
 
     /// Fades between periods and between the spinner and the loaded ranking.
     private var rankingSongs: some View {
         rankingSongsContent
-            .contentCrossfade(on: "\(week)|\(qqRankPeriod)|\(isLoadingRecords)|\(recordError != nil)|\(records.isEmpty)")
+            .contentCrossfade(on: "\(week)|\(isLoadingRecords)|\(recordError != nil)|\(records.isEmpty)")
     }
 
     @ViewBuilder
@@ -941,24 +905,6 @@ struct AccountDetailsView: View {
         }
     }
 
-    @MainActor
-    private func loadDetail(force: Bool = true) async {
-        guard account.provider.supports(.profileStatistics), let uid = account.authenticatedAccountID else { return }
-        guard let ticket = detailRefresh.begin(key: "\(uid):\(SidebarResources.playbackRevision):\(statisticsRevision)", lifetime: 60, force: force) else { return }
-        var success = false
-        defer { detailRefresh.finish(ticket, success: success) }
-        do {
-            let fetched = try await NeteaseAPI.userDetail(uid: uid)
-            guard detailRefresh.accepts(ticket), account.authenticatedAccountID == uid else { return }
-            detail = fetched
-            detailFailed = false
-            success = true
-        } catch {
-            guard detailRefresh.accepts(ticket), account.authenticatedAccountID == uid else { return }
-            detailFailed = true
-        }
-    }
-
     private func playRecords(startAt track: Track? = nil) {
         PlayerService.shared.play(tracks: records.map(\.song), source: .none,
                                   startAt: track, context: .recents)
@@ -971,9 +917,8 @@ struct AccountDetailsView: View {
             return
         }
         let requestedWeek = week
-        let period = qqRankPeriod
         let binding = MusicProviderContext.shared.authenticationKey
-        let key = "\(binding ?? "guest"):\(uid):\(week):\(period)"
+        let key = "\(binding ?? "guest"):\(uid):\(week)"
         guard let ticket = recordsRefresh.begin(key: "\(key):\(SidebarResources.playbackRevision):\(statisticsRevision)", lifetime: 300, force: force) else { return }
         if displayedRecordsKey != key { records = []; displayedRecordsKey = key }
         recordError = nil
@@ -984,14 +929,13 @@ struct AccountDetailsView: View {
             recordsRefresh.finish(ticket, success: success)
         }
         do {
-            let fetched = try await (account.provider == .qq ? PlatformMusicAPI.shared.qqListeningRank(period: period)
-                : NeteaseAPI.playRecords(uid: uid, week: requestedWeek))
-            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek, qqRankPeriod == period else { return }
+            let fetched = try await PlatformMusicAPI.shared.playRecords(week: requestedWeek)
+            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek else { return }
             records = fetched
             success = true
             isLoadingRecords = false
         } catch {
-            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek, qqRankPeriod == period else { return }
+            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek else { return }
             recordError = "听歌排行加载失败，请重试"
             isLoadingRecords = false
         }

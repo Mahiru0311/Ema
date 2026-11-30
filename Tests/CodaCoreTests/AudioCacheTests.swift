@@ -25,7 +25,7 @@ struct AudioCacheTests {
             trackID: 1,
             requestedQuality: "lossless",
             servedQuality: "exhigh",
-            source: .netease,
+            source: .official,
             into: cache
         )
 
@@ -35,7 +35,7 @@ struct AudioCacheTests {
         )
 
         #expect(entry?.metadata.servedQuality == "exhigh")
-        #expect(entry?.metadata.source == .netease)
+        #expect(entry?.metadata.source == .official)
         #expect(try await cache.entry(
             for: 1,
             requestedQuality: "lossless",
@@ -115,14 +115,14 @@ struct AudioCacheTests {
             trackID: 3,
             requestedQuality: "exhigh",
             servedQuality: "exhigh",
-            source: .netease,
+            source: .official,
             into: cache
         )
         try await write(
             trackID: 4,
             requestedQuality: "exhigh",
             servedQuality: "exhigh",
-            source: .netease,
+            source: .official,
             into: cache
         )
         let playingEntry = try #require(await cache.entry(
@@ -150,7 +150,7 @@ struct AudioCacheTests {
             trackID: 5,
             requestedQuality: "exhigh",
             servedQuality: "exhigh",
-            source: .netease,
+            source: .official,
             fileExtension: "mp3",
             maximumSizeMB: 500
         )
@@ -187,7 +187,7 @@ struct AudioCacheTests {
             trackID: 8,
             requestedQuality: "hires",
             servedQuality: "hires",
-            source: .netease,
+            source: .official,
             fileExtension: "flac",
             maximumSizeMB: 1_000
         )
@@ -218,7 +218,7 @@ struct AudioCacheTests {
             trackID: 6,
             requestedQuality: "exhigh",
             servedQuality: "exhigh",
-            source: .netease,
+            source: .official,
             fileExtension: "mp3",
             maximumSizeMB: 500
         )

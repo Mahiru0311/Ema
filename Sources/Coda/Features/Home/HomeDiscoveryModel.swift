@@ -1,6 +1,42 @@
 import Foundation
 import Combine
 
+/// Homepage resource contracts. Keep the resource type: editorial shelves may contain playlists or songs.
+enum HomeDiscoveryContent {
+    case playlists([PlaylistSummary])
+    case songs([Track])
+
+    var isEmpty: Bool {
+        switch self {
+        case .playlists(let values): return values.isEmpty
+        case .songs(let values): return values.isEmpty
+        }
+    }
+}
+
+enum HomeDiscoverySlot: String, CaseIterable {
+    case playlists, trending, newSongs, regional, radios
+    /// 酷狗推荐卡片：专属好歌、小众宝藏。
+    case forYou, hiddenGems
+
+    var title: String {
+        switch self {
+        case .playlists: return String(localized: "推荐歌单")
+        case .trending: return String(localized: "近期热播")
+        case .newSongs: return String(localized: "新歌速递")
+        case .regional: return String(localized: "分地区热门")
+        case .radios: return String(localized: "电台")
+        case .forYou: return String(localized: "专属好歌")
+        case .hiddenGems: return String(localized: "小众宝藏")
+        }
+    }
+
+    var showsSongRows: Bool { ![.playlists, .radios].contains(self) }
+
+    /// No surviving platform gates a discovery slot behind login.
+    func requiresLogin(on provider: MusicProvider) -> Bool { false }
+}
+
 @MainActor
 final class HomeDiscoveryModel: ObservableObject {
     static let shared = HomeDiscoveryModel()
@@ -19,16 +55,11 @@ final class HomeDiscoveryModel: ObservableObject {
     private let availableSlots: () -> [Slot]
     private let fetchSongs: (Int) async throws -> [Track]
 
-    init(fetchHome: @escaping (Bool) async throws -> [Slot: Content] = { try await NeteaseAPI.homeDiscovery(refresh: $0) },
-         fetchPlaylists: @escaping (Bool) async throws -> [PlaylistSummary] = { loggedIn in
-             async let general = NeteaseAPI.personalizedPlaylists(limit: 30)
-             let daily = loggedIn ? try? await NeteaseAPI.recommendResource() : nil
-             let common = try? await general
-             guard daily != nil || common != nil else { throw URLError(.cannotLoadFromNetwork) }
-             var seen = Set<Int>()
-             return ((daily ?? []) + (common ?? [])).filter { seen.insert($0.id).inserted }
+    init(fetchHome: @escaping (Bool) async throws -> [Slot: Content] = { _ in try await PlatformMusicAPI.shared.homeDiscovery() },
+         fetchPlaylists: @escaping (Bool) async throws -> [PlaylistSummary] = { _ in
+             try await PlatformMusicAPI.shared.recommendedPlaylists(limit: 30)
          },
-         fetchSongs: @escaping (Int) async throws -> [Track] = { try await NeteaseAPI.homeTopSongs(areaID: $0) },
+         fetchSongs: @escaping (Int) async throws -> [Track] = { _ in throw MusicProviderError.unsupported },
          availableSlots: @escaping () -> [Slot] = { MusicProviderContext.shared.current.homeDiscoverySlots }) {
         self.fetchHome = fetchHome
         self.fetchPlaylists = fetchPlaylists
@@ -72,11 +103,7 @@ final class HomeDiscoveryModel: ObservableObject {
                     switch slot {
                     case .playlists: content = await self.fallbackPlaylists(needed: true, loggedIn: loggedIn)
                     case .trending: content = await self.fallbackSongs(needed: true)
-                    case .regional: content = await self.fallbackRegional(needed: true)
-                    case .newSongs, .radios, .forYou, .hiddenGems: content = nil
-                    // Bodian lists its modules per account; a module it left out is simply absent.
-                    case .personalPlaylists, .treasurePlaylists, .themePlaylists: content = .playlists([])
-                    case .encounterSongs, .similarSongs: content = .songs([])
+                    case .regional, .newSongs, .radios, .forYou, .hiddenGems: content = nil
                     }
                     return (slot, content)
                 }
@@ -107,20 +134,6 @@ final class HomeDiscoveryModel: ObservableObject {
         guard needed else { return nil }
         guard let songs = try? await fetchSongs(0) else { return nil }
         return .songs(Self.mergeSongs([songs], limit: 100))
-    }
-
-    private func fallbackRegional(needed: Bool) async -> Content? {
-        guard needed else { return nil }
-        let fetch = fetchSongs
-        return await withTaskGroup(of: (Int, [Track]?).self) { group in
-            for (index, area) in [7, 96, 8, 16].enumerated() {
-                group.addTask { (index, try? await fetch(area)) }
-            }
-            var batches: [Int: [Track]] = [:]
-            for await (index, songs) in group { if let songs { batches[index] = songs } }
-            guard !batches.isEmpty else { return nil }
-            return .songs(Self.mergeSongs((0..<4).compactMap { batches[$0] }, limit: 100))
-        }
     }
 
     /// Interleave regions so a full first page represents every available region.

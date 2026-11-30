@@ -98,8 +98,6 @@ struct SettingsView: View {
                 }
                 #endif
 
-                if account.provider == .netease { SyncSettingsSection() }
-
                 if usesMainColumn {
                     AboutSections(licensesRoute: Destination.openSourceLicenses, showsDisclaimer: $showsDisclaimer)
                 } else {

@@ -13,10 +13,8 @@ final class SyncService: ObservableObject {
 
     @Published private(set) var enabled: Bool
     @Published private(set) var sessions: [SyncRecord<PlaybackCheckpoint>] = []
-    @Published private(set) var logins: [SyncRecord<SyncedLogin>] = []
     @Published private(set) var errorMessage: String?
     @Published private(set) var connected = false
-    @Published private(set) var importingLogin = false
     @Published private(set) var resumingDeviceID: UUID?
 
     private let repository = SyncRepository()
@@ -28,7 +26,6 @@ final class SyncService: ObservableObject {
     private let periodicRefreshSleep: @Sendable () async throws -> Void
     private let deviceName: String
     private let preferencesSync: PreferencesSync
-    private let loginSync: LoginSync
     private var lastPublishedPlayback: PlaybackSession?
     private var hasPublishedPlayback = false
     private var subscriptions: Set<AnyCancellable> = []
@@ -69,7 +66,6 @@ final class SyncService: ObservableObject {
             try await Task.sleep(for: .seconds(20))
         }) {
         self.defaults = defaults
-        loginSync = LoginSync()
         self.deviceIdentity = deviceIdentity
         self.playbackContext = playbackContext
         self.periodicRefreshSleep = periodicRefreshSleep
@@ -131,7 +127,7 @@ final class SyncService: ObservableObject {
             account.$profile.map { _ in () }.eraseToAnyPublisher(),
             account.$isBootstrapped.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
         ]).sink { [weak self] in
-            self?.scheduleSync(SyncRequest(publicationDomains: [.login, .playback]))
+            self?.scheduleSync(SyncRequest(publicationDomains: [.playback]))
         }.store(in: &subscriptions)
         guard enabled else { return }
         if await disconnectChangedIdentity() { return }
@@ -214,10 +210,8 @@ final class SyncService: ObservableObject {
         resumeRequestID = UUID()
         resumingDeviceID = nil
         sessions = []
-        logins = []
         revisionClock = nil
         preferencesSync.resetConnection()
-        loginSync.resetConnection()
         lastPublishedPlayback = nil
         hasPublishedPlayback = false
         errorMessage = nil
@@ -246,13 +240,6 @@ final class SyncService: ObservableObject {
         await synchronizeNow()
     }
 
-    /// Revoke unless another device still offers this account: its session
-    /// may be in use there. The last device out revokes.
-    func shouldRevokeLoginSession(accountID: Int?) -> Bool {
-        guard enabled, let accountID, let revisionClock else { return true }
-        return !loginSync.isAccountSharedElsewhere(accountID: accountID, deviceID: revisionClock.deviceID)
-    }
-
     func resume(_ record: SyncRecord<PlaybackCheckpoint>) async throws {
         guard enabled, connected else { throw SyncError.unavailable }
         guard let checkpoint = record.payload else { throw SyncError.invalidRecord }
@@ -278,33 +265,6 @@ final class SyncService: ObservableObject {
             sessions.contains(where: { $0.id == record.id && $0.payload?.accountID == accountID })
         else { throw CancellationError() }
         try PlayerService.shared.resume(session)
-    }
-
-    @discardableResult
-    func importLogin(_ record: SyncRecord<SyncedLogin>) async throws -> Bool {
-        guard !importingLogin else { return false }
-        let connection = connectionID
-        importingLogin = true
-        defer { importingLogin = false }
-        guard let login = record.payload else { throw SyncError.invalidRecord }
-        // A withdrawn or disconnected offer is stale, not locked.
-        guard enabled, connected, connectionID == connection,
-              logins.contains(where: { $0.revision == record.revision }) else { throw CancellationError() }
-        try login.validate()
-        try await AccountStore.shared.importLogin(
-            accountID: login.accountID, cookies: login.cookies,
-            authorization: {
-                self.enabled && self.connected && self.connectionID == connection
-                    && AccountStore.shared.isBootstrapped && AccountStore.shared.authenticatedAccountID == nil
-                    && self.logins.contains { $0.revision == record.revision }
-            })
-        try Task.checkCancellation()
-        guard enabled, connected, connection == connectionID,
-            AccountStore.shared.authenticatedAccountID == login.accountID
-        else { throw CancellationError() }
-        await synchronizeNow(refreshing: [.login], publishing: [.login, .playback])
-        await AccountStore.shared.refreshLibrary()
-        return AccountStore.shared.authenticatedAccountID == login.accountID
     }
 
     /// Refreshes may merge and publish domain state. Bypasses the coalescing window
@@ -382,21 +342,11 @@ final class SyncService: ObservableObject {
                     try await synchronizePlayback(
                         refreshing: request.refreshDomains.contains(domain),
                         publishing: request.publicationDomains.contains(domain), connectionID: connectionID, clock: clock)
-                case .login:
-                    if request.refreshDomains.contains(domain) {
-                        try await loginSync.read(repository: repository, connectionID: connectionID, clock: clock)
-                        try Task.checkCancellation()
-                    }
-                    let incomingLogins = try await loginSync.publish(
-                        repository: repository, connectionID: connectionID, clock: clock)
-                    try Task.checkCancellation()
-                    if !logins.elementsEqual(incomingLogins, by: { $0.revision == $1.revision }) { logins = incomingLogins }
                 }
             } catch {
                 guard enabled, connectionID == self.connectionID else { return SyncRequest() }
                 retryRequest.refreshDomains.insert(domain)
                 retryRequest.publicationDomains.insert(domain)
-                if domain == .login, !logins.isEmpty { logins = [] }
                 failures.append(error)
             }
         }

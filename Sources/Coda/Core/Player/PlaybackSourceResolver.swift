@@ -59,23 +59,6 @@ struct PlaybackFailure: Equatable, Sendable {
     }
 }
 
-/// NetEase answers a refused song with a code and the song's fee type.
-enum NeteaseRefusal {
-    static func describe(code: Int?, fee: Int) -> String {
-        switch fee {
-        case 1: return String(localized: "VIP 专属，当前账号没有播放权限")
-        case 4: return String(localized: "付费专辑，需要购买")
-        default: break
-        }
-        switch code {
-        case 404, -110, -105: return String(localized: "无版权或已下架")
-        case 301: return String(localized: "需要登录")
-        case let code? where code != 200: return String(localized: "播放请求被拒绝（\(code)）")
-        default: return String(localized: "没有返回播放地址")
-        }
-    }
-}
-
 /// The one way every platform's track turns into something playable, on both
 /// iOS and macOS: the track's own platform, then imported sources and the
 /// other platforms, then the platform's preview. Every step that fails leaves
@@ -104,9 +87,10 @@ enum PlaybackSourceResolver {
     static func official(_ track: Track) async -> Official {
         let settings = SettingsManager.shared
         do {
-            return Official(data: try await NeteaseAPI.preferredSongURL(
-                id: track.id, quality: settings.preferredPlaybackQuality,
-                alwaysHighest: settings.alwaysHighestAudioQuality))
+            // preferredPlaybackQuality already resolves alwaysHighest to the top tier.
+            let urls = try await PlatformMusicAPI.shared.songURLs(
+                ids: [track.id], level: settings.preferredPlaybackQuality.rawValue)
+            return Official(data: urls.first)
         } catch {
             return Official(error: error)
         }
@@ -137,7 +121,7 @@ enum PlaybackSourceResolver {
     }
 
     static func platformName(_ track: Track) -> String {
-        (track.platformSong.flatMap { MusicProvider(rawValue: $0.source.rawValue) } ?? .netease).name
+        (track.platformSong.flatMap { MusicProvider(rawValue: $0.source.rawValue) } ?? .kugou).name
     }
 
     private static func reason(_ official: Official, url: URL?, track: Track) -> String? {
@@ -146,9 +130,6 @@ enum PlaybackSourceResolver {
         guard url == nil else { return nil }
         if let reason = track.playability(privilege: nil, isLoggedIn: AccountStore.shared.isLoggedIn,
                                           vipType: AccountStore.shared.vipType).reason { return reason }
-        if track.platformSong == nil {
-            return NeteaseRefusal.describe(code: official.data?.code, fee: official.data?.fee ?? 0)
-        }
         return String(localized: "没有返回播放地址")
     }
 }

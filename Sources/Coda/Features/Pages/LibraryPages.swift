@@ -99,8 +99,8 @@ struct RecentsView: View {
 
     private func load(force: Bool = true) async {
         await resource.load(lifetime: 60, force: force) {
-            guard account.isLoggedIn else { throw NeteaseAPIError.needLogin }
-            return try await NeteaseAPI.recentSongs(limit: account.provider == .kugou ? 500 : 100)
+            guard account.isLoggedIn else { throw MusicAPIError.needLogin }
+            return try await PlatformMusicAPI.shared.recentSongs(limit: 500)
         }
     }
 }
@@ -113,7 +113,7 @@ struct CloudView: View {
     /// 云盘写操作绑定发起时的账号；账号切换后丢弃结果。
     private var cloudSession: String? {
         guard account.isLoggedIn else { return nil }
-        return account.provider == .netease ? NeteaseClient.shared.authenticationFingerprint : account.offlineScope
+        return account.offlineScope
     }
     private var trackLayout = MusicLibraryTrackLayout()
     @ObservedObject private var resource = SidebarResources.cloud
@@ -206,17 +206,6 @@ struct CloudView: View {
                           } : nil, layout: layout)
                 .musicLibraryTrackPanel(trackLayout.usesPanel)
         } footer: {
-            if account.provider == .qq {
-                ForEach(items.filter { $0.simpleSong == nil }) { item in
-                    HStack {
-                        Label(item.songName ?? "云盘文件", systemImage: "doc")
-                        Spacer()
-                        Text("未匹配曲库").foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, Theme.Layout.contentInset)
-                    .padding(.vertical, Theme.Spacing.control)
-                }
-            }
             PlayerClearanceSpacer()
         }
         .loadingCrossfade(isLoading && items.isEmpty)
@@ -270,7 +259,7 @@ struct CloudView: View {
         defer { isUploading = false }
         guard canChangeCloud else { return }
         guard let authentication = cloudSession else {
-            operationError = NeteaseAPIError.needLogin.localizedDescription
+            operationError = MusicAPIError.needLogin.localizedDescription
             return
         }
         var completed = 0
@@ -278,7 +267,7 @@ struct CloudView: View {
         for url in urls {
             guard authentication == cloudSession else { break }
             do {
-                try await NeteaseAPI.cloudUpload(fileAt: url)
+                try await PlatformMusicAPI.shared.cloudUpload(fileAt: url)
                 completed += 1
             } catch is CancellationError {
                 break
@@ -302,11 +291,7 @@ struct CloudView: View {
         defer { deletingIDs.remove(item.songId); pendingDeletion = nil }
         let authentication = cloudSession
         do {
-            if account.provider == .kugou {
-                try await PlatformMusicAPI.shared.cloudDelete(track: track)
-            } else {
-                try await NeteaseAPI.cloudDelete(id: item.songId)
-            }
+            try await PlatformMusicAPI.shared.cloudDelete(track: track)
             guard authentication == cloudSession else { return }
             await load()
             ToastCenter.shared.show(String(localized: "已从云盘中删除"))
@@ -324,8 +309,8 @@ struct CloudView: View {
 
     private func load(force: Bool = true) async {
         await resource.load(lifetime: 300, force: force) {
-            guard account.isLoggedIn else { throw NeteaseAPIError.needLogin }
-            return try await NeteaseAPI.cloudSongs()
+            guard account.isLoggedIn else { throw MusicAPIError.needLogin }
+            return try await PlatformMusicAPI.shared.cloudSongs()
         }
     }
 }

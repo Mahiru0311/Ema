@@ -31,7 +31,7 @@ private struct ExploreCategoryShelf: View {
         self.category = category
     }
 
-    /// Same cover size as the home shelves and radar cards.
+    /// Same cover size as the home shelves and feature cards.
     private var cardWidth: CGFloat { HomeLayout.coverSize }
 
     var body: some View {
@@ -144,13 +144,9 @@ private enum ExplorePlayback {
     @MainActor
     static func play(_ playlist: PlaylistSummary) async {
         do {
-            let detail = try await NeteaseAPI.playlistDetail(id: playlist.id)
-            var tracks = detail.playlist.tracks
-            if tracks.isEmpty {
-                tracks = try await NeteaseAPI.songDetails(ids: Array(detail.playlist.trackIds.prefix(500).map(\.id))).songs
-            }
+            let detail = try await PlatformMusicAPI.shared.playlistDetail(id: playlist.id)
             guard !Task.isCancelled else { return }
-            PlayerService.shared.play(tracks: tracks, source: .playlist(playlist.id),
+            PlayerService.shared.play(tracks: detail.playlist.tracks, source: .playlist(playlist.id),
                                       context: .playlist(id: playlist.id, name: playlist.name))
         } catch {
             ToastCenter.shared.show(error.localizedDescription)

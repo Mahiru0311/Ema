@@ -912,10 +912,10 @@ struct QishuiMusicTests {
         let track = try PlatformMusicAPI.decode(Track.self, ["id": song.id, "name": song.name, "platformSong": object])
         let query = UnblockQuery(track: track)
         #expect(query.origin == .qishui)
-        #expect(query.neteaseID == nil)
+        #expect(query.kugouHash == nil)
         // Every other source is excluded, so nothing may be tried — Qishui least of all.
         let result = await UnblockResolver.resolve(track, quality: .exhigh,
-                                                   excluding: [.custom, .netease, .qq, .kugou])
+                                                   excluding: [.custom, .kugou])
         #expect(result.source == nil && result.attemptedSources.isEmpty)
     }
 

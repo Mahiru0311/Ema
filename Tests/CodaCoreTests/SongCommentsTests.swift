@@ -11,29 +11,6 @@ private func commentsPage(ids: [Int], hot: Bool = false, more: Bool = false) thr
     return try JSONDecoder().decode(SongCommentsPage.self, from: JSONSerialization.data(withJSONObject: object))
 }
 
-private final class SongCommentsProtocol: URLProtocol, @unchecked Sendable {
-    final class State: @unchecked Sendable {
-        private let lock = NSLock()
-        private var paths: [String] = []
-        private var code = 200
-        func reset(code: Int = 200) { lock.lock(); defer { lock.unlock() }; paths = []; self.code = code }
-        func record(_ path: String) -> Int { lock.lock(); defer { lock.unlock() }; paths.append(path); return code }
-        func snapshot() -> [String] { lock.lock(); defer { lock.unlock() }; return paths }
-    }
-    static let state = State()
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() {
-        let code = Self.state.record(request.url!.path)
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200,
-                                                             httpVersion: nil, headerFields: nil)!,
-                            cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data("{\"code\":\(code)}".utf8))
-        client?.urlProtocolDidFinishLoading(self)
-    }
-    override func stopLoading() {}
-}
-
 @Suite("Song comments", .serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct SongCommentsTests {
@@ -54,7 +31,7 @@ struct SongCommentsTests {
         var offsets: [Int] = []
         let first = try commentsPage(ids: [1, 2], more: true)
         let second = try commentsPage(ids: [2, 3])
-        let store = SongCommentsStore(trackID: 42) { id, sort, offset, _ in
+        let store = SongCommentsStore(trackID: 42) { id, sort, offset in
             #expect(id == 42 && sort == .latest)
             offsets.append(offset)
             return offset == 0 ? first : second
@@ -70,7 +47,7 @@ struct SongCommentsTests {
         var pending: CheckedContinuation<SongCommentsPage, Error>?
         let hot = try commentsPage(ids: [1], hot: true)
         let latest = try commentsPage(ids: [2])
-        let store = SongCommentsStore(trackID: 42) { _, sort, _, _ in
+        let store = SongCommentsStore(trackID: 42) { _, sort, _ in
             if sort == .hot {
                 return try await withCheckedThrowingContinuation { pending = $0 }
             }
@@ -88,7 +65,7 @@ struct SongCommentsTests {
 
     @Test func failedNextPageKeepsVisibleCommentsAndAllowsRetry() async throws {
         let page = try commentsPage(ids: [1], hot: true, more: true)
-        let store = SongCommentsStore(trackID: 42) { _, _, offset, _ in
+        let store = SongCommentsStore(trackID: 42) { _, _, offset in
             if offset > 0 { throw URLError(.notConnectedToInternet) }
             return page
         }
@@ -99,24 +76,13 @@ struct SongCommentsTests {
         #expect(store.errorMessage == nil && !store.isLoadingMore)
     }
 
-    @Test func draftSurvivesPanelSwitchButNotAccountSwitch() async throws {
-        let page = try commentsPage(ids: [1], hot: true)
-        let store = SongCommentsStore(trackID: 42) { _, _, _, _ in page }
-        await store.open(accountID: 7)
-        store.draft = "Unsent draft"
-        await store.open(accountID: 7)
-        #expect(store.draft == "Unsent draft")
-        await store.open(accountID: 8)
-        #expect(store.draft.isEmpty && store.replyingTo == nil)
-    }
-
     @Test func cancelledRefreshKeepsCommentsAndTheNextPageOffset() async throws {
         let first = try commentsPage(ids: [1, 2], hot: true, more: true)
         let next = try commentsPage(ids: [3], hot: true)
         var calls = 0
         var pending: CheckedContinuation<SongCommentsPage, Error>?
         var offsets: [Int] = []
-        let store = SongCommentsStore(trackID: 42) { _, _, offset, _ in
+        let store = SongCommentsStore(trackID: 42) { _, _, offset in
             calls += 1
             offsets.append(offset)
             if calls == 2 {
@@ -142,7 +108,7 @@ struct SongCommentsTests {
         let first = try commentsPage(ids: [1, 2], hot: true)
         let replacement = try commentsPage(ids: [3], hot: true)
         var calls = 0
-        let store = SongCommentsStore(trackID: 42) { _, _, _, _ in
+        let store = SongCommentsStore(trackID: 42) { _, _, _ in
             calls += 1
             if calls == 2 { throw URLError(.notConnectedToInternet) }
             return calls == 1 ? first : replacement
@@ -158,7 +124,7 @@ struct SongCommentsTests {
 
     @Test func switchingSortDoesNotKeepRowsFromThePreviousSortOnFailure() async throws {
         let first = try commentsPage(ids: [1], hot: true)
-        let store = SongCommentsStore(trackID: 42) { _, sort, _, _ in
+        let store = SongCommentsStore(trackID: 42) { _, sort, _ in
             if sort == .latest { throw URLError(.notConnectedToInternet) }
             return first
         }
@@ -188,50 +154,4 @@ struct SongCommentsTests {
         #expect(SongCommentsKeyboardLayout.bottomInset(column: shortColumn, keyboard: docked, window: window) == 0)
     }
 
-    private func client(loggedIn: Bool = true) -> NeteaseClient {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [SongCommentsProtocol.self]
-        let client = NeteaseClient(configuration: config, persistsCookies: false)
-        if loggedIn { client.setCookies(["MUSIC_U": "synthetic-comments-session"]) }
-        return client
-    }
-
-    @Test func allOperationsUseSongSpecificEndpointsWithoutLiveRequests() async throws {
-        SongCommentsProtocol.state.reset()
-        let client = client()
-        _ = try await NeteaseAPI.songComments(id: 42, sort: .hot, using: client)
-        _ = try await NeteaseAPI.songComments(id: 42, sort: .latest, offset: 20, using: client)
-        try await NeteaseAPI.likeSongComment(trackID: 42, commentID: 99, like: true, using: client)
-        try await NeteaseAPI.likeSongComment(trackID: 42, commentID: 99, like: false, using: client)
-        try await NeteaseAPI.sendSongComment(trackID: 42, content: "Fixture", using: client)
-        try await NeteaseAPI.sendSongComment(trackID: 42, content: "Reply fixture", replyingTo: 99, using: client)
-        try await NeteaseAPI.deleteSongComment(trackID: 42, commentID: 99, using: client)
-        #expect(SongCommentsProtocol.state.snapshot() == [
-            "/weapi/v1/resource/hotcomments/R_SO_4_42", "/weapi/v1/resource/comments/R_SO_4_42",
-            "/weapi/v1/comment/like", "/weapi/v1/comment/unlike",
-            "/eapi/resource/comments/add", "/eapi/resource/comments/reply", "/eapi/resource/comments/delete"
-        ])
-    }
-
-    @Test func guestAndEmptyDraftCannotProduceMutationRequests() async throws {
-        SongCommentsProtocol.state.reset()
-        let guest = client(loggedIn: false)
-        await #expect(throws: NeteaseAPIError.self) {
-            try await NeteaseAPI.sendSongComment(trackID: 42, content: "Fixture", using: guest)
-        }
-        await #expect(throws: NeteaseAPIError.self) {
-            try await NeteaseAPI.likeSongComment(trackID: 42, commentID: 99, like: true, using: guest)
-        }
-        await #expect(throws: NeteaseAPIError.self) {
-            try await NeteaseAPI.sendSongComment(trackID: 42, content: " \n ", using: client())
-        }
-        #expect(SongCommentsProtocol.state.snapshot().isEmpty)
-    }
-
-    @Test func serverRejectionIsReportedAsFailure() async throws {
-        SongCommentsProtocol.state.reset(code: 500)
-        await #expect(throws: NeteaseAPIError.self) {
-            try await NeteaseAPI.sendSongComment(trackID: 42, content: "Fixture", using: client())
-        }
-    }
 }

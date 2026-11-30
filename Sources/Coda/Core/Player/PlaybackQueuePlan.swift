@@ -262,7 +262,7 @@ enum PersonalFMRefill {
         case superseded
     }
 
-    static func load(fetch: () async throws -> [Track] = { try await NeteaseAPI.personalFM() },
+    static func load(fetch: () async throws -> [Track] = { try await PlatformMusicAPI.shared.recommendations(fm: true) },
                      retryDelay: Duration = .seconds(1),
                      isCurrent: () -> Bool) async -> Result {
         for attempt in 0..<3 {

@@ -8,7 +8,7 @@ struct AudioStreamCacheCommitTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let cache = AudioCache(cacheDirectory: directory)
         let session = try await cache.beginWrite(trackID: 123, requestedQuality: "lossless",
-            servedQuality: "lossless", source: .netease, fileExtension: "audio", maximumSizeMB: 100)
+            servedQuality: "lossless", source: .official, fileExtension: "audio", maximumSizeMB: 100)
         let bytes = Data(0..<32)
         try bytes.write(to: session.partialFileURL)
         let result = try await cache.commitAndRetain(session, byteCount: 32,
@@ -29,7 +29,7 @@ struct AudioStreamCacheCommitTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let cache = AudioCache(cacheDirectory: directory)
         let session = try await cache.beginWrite(trackID: 123, requestedQuality: "exhigh",
-            servedQuality: "exhigh", source: .netease, fileExtension: "audio", maximumSizeMB: 100)
+            servedQuality: "exhigh", source: .official, fileExtension: "audio", maximumSizeMB: 100)
         try Data(0..<32).write(to: session.partialFileURL)
         try await cache.clear()
         let result = try await cache.commitAndRetain(session, byteCount: 32,

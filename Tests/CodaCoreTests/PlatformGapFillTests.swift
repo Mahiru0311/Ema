@@ -138,6 +138,5 @@ private func song(hash: String, mix: String? = nil, albumAudio: String? = nil) -
         #expect(MusicProvider.qishui.supports(.playlistDeletion))
         #expect(MusicProvider.qishui.supports(.playlistTrackAddition))
         #expect(MusicProvider.qishui.supportsPlaylistRename)
-        #expect(!MusicProvider.netease.supportsPlaylistRename)
     }
 }

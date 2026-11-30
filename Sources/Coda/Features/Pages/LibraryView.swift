@@ -9,7 +9,6 @@ struct LibraryView: View {
     @State private var showSettings = false
     @State private var showNewPlaylist = false
     @State private var newPlaylistName = ""
-    @StateObject private var profileDetail = PanelResource<NeteaseAPI.UserDetailResponse?>(nil)
 
     var phoneLayout = PhonePageLayout()
     private var isPhone: Bool { phoneLayout.isEnabled }
@@ -30,20 +29,8 @@ struct LibraryView: View {
         .textCase(nil)
         .appRootNavigationTitle(String(localized: "我的"))
         .panelRefresh(key: "ios-library:\(account.sessionRevision):\(account.libraryRevision):\(SidebarResources.playbackRevision)") { force in
-            guard account.provider.supports(.profileStatistics), let uid = account.authenticatedAccountID else {
-                profileDetail.reset()
-                await account.refreshLibrary(force: force)
-                if account.provider.supports(.collectionArtists) { await account.refreshSublists(force: force) }
-                return
-            }
-            await profileDetail.load(lifetime: 60,
-                                     key: "\(account.libraryRevision):\(SidebarResources.playbackRevision)",
-                                     force: force) {
-                try await NeteaseAPI.userDetail(uid: uid)
-            }
-            if isPhone {
-                await account.refreshSublists(force: force)
-            }
+            await account.refreshLibrary(force: force)
+            if account.provider.supports(.collectionArtists) { await account.refreshSublists(force: force) }
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -80,7 +67,10 @@ struct LibraryView: View {
                 guard !name.isEmpty else { return }
                 Task {
                     do {
-                        try await NeteaseAPI.createPlaylist(name: name, isPrivate: false)
+                        switch account.provider {
+                        case .kugou: _ = try await PlatformMusicAPI.shared.createKugouPlaylist(name: name, isPrivate: false)
+                        case .qishui: _ = try await PlatformMusicAPI.shared.createQishuiPlaylist(name: name, isPrivate: false)
+                        }
                         await account.refreshLibrary()
                         ToastCenter.shared.show(String(localized: "歌单已创建"))
                     } catch {
@@ -94,7 +84,6 @@ struct LibraryView: View {
 
     private var phonePage: some View {
         ProfileDetailPage() {
-            if account.provider.supports(.accountSync) { SyncedLoginButtons() }
             if let profile = account.profile {
                 PlaylistDetailHero(
                     artworkURL: profile.avatarUrl,
@@ -185,17 +174,11 @@ struct LibraryView: View {
     }
 
     private var profileSubtitle: String {
-        if account.provider.supports(.profileStatistics) {
-            return "Lv.\(profileDetail.value?.level.map(String.init) ?? "—") · 累计听歌 \(profileDetail.value?.listenSongs?.formatted() ?? "—") 首"
-        }
-        return account.provider.name
+        account.provider.name
     }
 
     private var profileMetadata: String {
-        if account.provider.supports(.profileStatistics) {
-            return "\(profileDetail.value?.profile?.follows?.formatted() ?? "—") 关注 · \(profileDetail.value?.profile?.followeds?.formatted() ?? "—") 粉丝 · \(profileDetail.value?.profile?.playlistCount?.formatted() ?? "—") 歌单"
-        }
-        return String(localized: "\(account.userPlaylists.count) 个歌单")
+        String(localized: "\(account.userPlaylists.count) 个歌单")
     }
 
     private var profileActions: some View {
@@ -232,7 +215,6 @@ struct LibraryView: View {
         List {
             // Profile / Login header
             Section {
-                if account.provider.supports(.accountSync) { SyncedLoginButtons() }
                 if let profile = account.profile {
                     profileHeader(profile)
                         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 16, trailing: 0))
@@ -424,16 +406,6 @@ struct LibraryView: View {
                     .textSelection(.enabled)
                 Text(profileMetadata)
                     .fixedSize(horizontal: false, vertical: true)
-                if profileDetail.error != nil {
-                    Button("账户统计加载失败，点此重试") {
-                        Task {
-                            await profileDetail.load(lifetime: 1800, force: true) {
-                                try await NeteaseAPI.userDetail(uid: profile.userId)
-                            }
-                        }
-                    }
-                    .font(.caption)
-                }
             }
             .font(.system(size: 13))
             .foregroundStyle(.secondary)
@@ -481,10 +453,7 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var listeningStatistics: some View {
-        if account.provider.supports(.profileStatistics) {
-            Text("Lv.\(profileDetail.value?.level.map(String.init) ?? "—")")
-            Text("累计听歌 \(profileDetail.value?.listenSongs?.formatted() ?? "—") 首")
-        } else { Text(account.provider.name) }
+        Text(account.provider.name)
     }
 
 }

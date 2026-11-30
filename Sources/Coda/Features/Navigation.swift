@@ -108,7 +108,6 @@ enum Destination: Hashable {
     case shortcuts
     #endif
     case playlist(Int)
-    case radarPlaylist(Int)
     case album(Int)
     case artist(Int)
     case artistSection(Int, ArtistSection)
@@ -123,7 +122,6 @@ enum Destination: Hashable {
     case librarySection(LibrarySection)
     case cloud
     case search(String)
-    case qqBrowse(QQMusicBrowseKind)
     case exploreCategory(String)
 }
 
@@ -217,8 +215,6 @@ struct DestinationsModifier: ViewModifier {
         #endif
         case .playlist(let id):
             PlaylistDetailView(playlistID: id, isLikedList: id == account.likedSongsPlaylist?.id)
-        case .radarPlaylist(let id):
-            PlaylistDetailView(playlistID: id, recommendationContext: .radar)
         case .album(let id):
             AlbumDetailView(albumID: id)
         case .artist(let id):
@@ -247,8 +243,6 @@ struct DestinationsModifier: ViewModifier {
             CloudView()
         case .search(let query):
             SearchView(query: query)
-        case .qqBrowse(let kind):
-            QQMusicBrowseView(kind: kind)
         case .exploreCategory(let category):
             ExploreCategoryView(category: category)
         }

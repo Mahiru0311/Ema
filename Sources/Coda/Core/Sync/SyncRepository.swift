@@ -5,7 +5,7 @@ import os
 /// access through both iCloud containers and user-authorized File Provider folders.
 actor SyncRepository {
     enum Domain: String, CaseIterable {
-        case playback, preferences, login
+        case playback, preferences
     }
 
     private var directory: URL?
@@ -13,7 +13,7 @@ actor SyncRepository {
     private var connectionID: UUID?
     private var conflicts: [String: [NSFileVersion]] = [:]
     private var presenter: SyncDirectoryPresenter?
-    private let log = Logger(subsystem: "wow.caicai.coda", category: "sync-repository")
+    private let log = Logger(subsystem: "com.ema.music", category: "sync-repository")
     private struct FileStamp: Equatable {
         let identity: any NSObjectProtocol
         let generation: any NSObjectProtocol
@@ -149,11 +149,7 @@ actor SyncRepository {
                     return records
                 }
             } catch {
-                // Login devices are independent. A malformed or unavailable file
-                // cannot revoke other devices' valid accounts; retry it next round.
-                guard domain == .login else { throw error }
-                log.error("Could not read login for device \(device.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                return []
+                throw error
             }
         }
     }

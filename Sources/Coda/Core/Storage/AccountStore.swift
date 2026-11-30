@@ -17,35 +17,28 @@ final class AccountStore: ObservableObject {
 
     var isLoggedIn: Bool { hasAuthCookie && profile != nil }
     private var currentAuthenticationFingerprint: String? {
-        if provider == .netease { return NeteaseClient.shared.authenticationFingerprint }
         guard hasAuthCookie else { return nil }
         return "\(provider.rawValue):\(MusicProviderContext.shared.ticket)"
     }
     var hasAuthCookie: Bool {
         switch provider {
-        case .netease: return NeteaseClient.shared.isLoggedIn
-        case .qq: return QQMusicAuth.shared.isLoggedIn
         case .qishui: return QishuiMusicAPI.shared.isLoggedIn
-        case .bodian: return BodianMusicAPI.shared.isLoggedIn
         case .kugou: return KugouMusicAuth.shared.isLoggedIn
         }
     }
     var authenticatedAccountID: Int? {
-        guard provider == .netease, isLoggedIn, profileBinding == currentAuthenticationFingerprint else { return nil }
+        guard isLoggedIn, profileBinding == currentAuthenticationFingerprint else { return nil }
         return profile?.userId
     }
     var vipType: Int { profile?.vipType ?? 0 }
     var displayUserID: String {
         switch provider {
-        case .netease: return profile.map { String($0.userId) } ?? ""
-        case .qq: return QQMusicAuth.shared.uin
         case .qishui: return QishuiMusicAPI.shared.userID
-        case .bodian: return BodianMusicAPI.shared.userID
         case .kugou: return KugouMusicAuth.shared.userId
         }
     }
     var offlineScope: String? {
-        guard hasAuthCookie else { return provider == .netease ? "guest" : "\(provider.rawValue):guest" }
+        guard hasAuthCookie else { return "\(provider.rawValue):guest" }
         guard profileBinding == currentAuthenticationFingerprint else { return nil }
         return profile.map { "\(provider.rawValue):\($0.userId)" }
     }
@@ -61,11 +54,9 @@ final class AccountStore: ObservableObject {
     private var playlistSyncTask: Task<Void, Never>?
     private var playlistSyncID = UUID()
     private var networkObserver: AnyCancellable?
-    private var qqRenewalTask: Task<Void, Never>?
 
     var likedSongsPlaylist: PlaylistSummary? {
-        if provider != .netease { return userPlaylists.first(where: \.isLikedSongsList) }
-        return userPlaylists.first(where: \.isLikedSongsList) ?? userPlaylists.first
+        userPlaylists.first(where: \.isLikedSongsList)
     }
 
     var createdPlaylists: [PlaylistSummary] {
@@ -80,20 +71,11 @@ final class AccountStore: ObservableObject {
         return userPlaylists.filter { $0.creator?.userId != uid }
     }
 
-    private init() {
-        if provider == .netease, let snapshot = AccountSnapshotStorage.shared.load(fingerprint: NeteaseClient.shared.authenticationFingerprint) {
-            profile = snapshot.profile
-            likedTrackIDs = snapshot.likedTrackIDs
-            userPlaylists = snapshot.playlists
-            profileBinding = snapshot.authenticationFingerprint
-        }
-    }
+    private init() {}
 
     func changeProvider(_ value: MusicProvider) async {
         bootstrapGeneration += 1
         cancelPlaylistSync()
-        qqRenewalTask?.cancel()
-        qqRenewalTask = nil
         provider = value
         sessionRevision = UUID()
         pendingPlatformLikes = [:]
@@ -110,45 +92,11 @@ final class AccountStore: ObservableObject {
     /// Called at launch and after login succeeds.
     func bootstrap() async {
         observeLibraryNetwork()
-        if provider != .netease { await bootstrapPlatform(); return }
-        bootstrapGeneration += 1
-        let generation = bootstrapGeneration
-        defer { if generation == bootstrapGeneration { isBootstrapped = true } }
-        guard hasAuthCookie else { applyProfile(nil, binding: nil); return }
-        if profileBinding != NeteaseClient.shared.authenticationFingerprint { applyProfile(nil, binding: nil) }
-        await refreshCookieIfNeeded()
-        guard generation == bootstrapGeneration, let binding = NeteaseClient.shared.authenticationFingerprint else { return }
-        if profileBinding != binding { applyProfile(nil, binding: nil) }
-        do {
-            let fetched = try await NeteaseAPI.userAccount()
-            guard generation == bootstrapGeneration, binding == NeteaseClient.shared.authenticationFingerprint else { return }
-            applyProfile(fetched, binding: binding)
-            saveSnapshot()
-        } catch {
-            return
-        }
-        try? MusicAccountManager.shared.rememberCurrent()
-        await refreshLibrary()
+        await bootstrapPlatform()
     }
 
     func refreshLibrary(force: Bool = true) async {
-        if provider != .netease { await refreshPlatformLibrary(force: force); return }
-        guard let uid = authenticatedAccountID else { return }
-        let authentication = NeteaseClient.shared.authenticationFingerprint
-        let mutation = mutationRevision
-        guard let ticket = libraryRefresh.begin(key: "\(uid):\(authentication ?? "")", lifetime: 300, force: force) else { return }
-        var success = false
-        defer { libraryRefresh.finish(ticket, success: success) }
-        async let playlists = try? NeteaseAPI.userPlaylists(uid: uid)
-        async let liked = try? NeteaseAPI.likedTrackIDs(uid: uid)
-        let (fetchedPlaylists, fetchedLiked) = await (playlists, liked)
-        guard libraryRefresh.accepts(ticket), mutation == mutationRevision, authenticatedAccountID == uid,
-              authentication == NeteaseClient.shared.authenticationFingerprint else { return }
-        userPlaylists = fetchedPlaylists ?? userPlaylists
-        if let ids = fetchedLiked, pendingLikes == 0 { likedTrackIDs = Set(ids) }
-        success = fetchedPlaylists != nil && fetchedLiked != nil && pendingLikes == 0
-        saveSnapshot()
-        syncPlaylistContents()
+        await refreshPlatformLibrary(force: force)
     }
 
     private func observeLibraryNetwork() {
@@ -190,22 +138,28 @@ final class AccountStore: ObservableObject {
             likedAlbums = []; likedArtists = []
             return
         }
-        if provider == .netease, authenticatedAccountID == nil { return }
         let scope = offlineScope
         guard isLoggedIn, let scope,
               let ticket = sublistsRefresh.begin(key: scope, lifetime: 300, force: force) else { return }
         var success = false
         defer { sublistsRefresh.finish(ticket, success: success) }
-        async let albums = Self.attempt { try await NeteaseAPI.likedAlbums() }
-        async let artists = Self.attempt { try await NeteaseAPI.likedArtists() }
+        // Kugou exposes followed artists but no liked-albums endpoint.
+        async let albums = Self.attempt { [provider] in
+            provider == .qishui ? try await PlatformMusicAPI.shared.qishuiLikedAlbums() : []
+        }
+        async let artists = Self.attempt { [provider] in
+            provider == .qishui
+                ? try await PlatformMusicAPI.shared.qishuiFollowedArtists()
+                : try await PlatformMusicAPI.shared.followedKugouArtists()
+        }
         let (albumResult, artistResult) = await (albums, artists)
         guard sublistsRefresh.accepts(ticket), scope == offlineScope else { return }
         let fetchedAlbums = try? albumResult.get(), fetchedArtists = try? artistResult.get()
         success = fetchedAlbums != nil && fetchedArtists != nil
         // An expired login says so; other failures keep the generic retry hint.
         let errors: [Error?] = [albumResult.failure, artistResult.failure]
-        let expired = errors.contains { $0 is QQMusicSessionError }
-        sublistsError = success ? nil : expired ? QQMusicSessionError.expired.localizedDescription : String(localized: "收藏加载失败，请重试")
+        let expired = errors.contains { if case MusicAPIError.needLogin = $0 { return true }; return false }
+        sublistsError = success ? nil : expired ? MusicAPIError.needLogin.localizedDescription : String(localized: "收藏加载失败，请重试")
         likedAlbums = fetchedAlbums ?? likedAlbums
         likedArtists = fetchedArtists ?? likedArtists
     }
@@ -247,7 +201,7 @@ final class AccountStore: ObservableObject {
             ToastCenter.shared.show(String(localized: "登录后即可收藏歌曲"))
             return
         }
-        let serialize = provider == .qishui || provider == .qq || provider == .bodian
+        let serialize = provider == .qishui
         let session = sessionRevision
         if serialize {
             guard pendingPlatformLikes[trackID] == nil else { return }
@@ -267,59 +221,25 @@ final class AccountStore: ObservableObject {
         // Optimistic update
         if like { likedTrackIDs.insert(trackID) } else { likedTrackIDs.remove(trackID) }
         do {
-            try await NeteaseAPI.likeTrack(id: trackID, like: like)
+            try await PlatformMusicAPI.shared.like(id: trackID, liked: like)
         } catch {
             guard session == sessionRevision, scope == offlineScope else { return }
             if like { likedTrackIDs.remove(trackID) } else { likedTrackIDs.insert(trackID) }
             ToastCenter.shared.show(error.localizedDescription)
         }
         guard session == sessionRevision, scope == offlineScope else { return }
-        saveSnapshot()
         libraryRevision += 1
         NowPlayingManager.shared.refreshLikeState()
     }
 
-    /// Revoke by default. A login another device still offers is kept alive
-    /// for it; sync still withdraws this device's record after sign-out.
+    /// Sign out of the current platform.
     func logout() async throws {
         try MusicAccountManager.shared.forgetCurrent()
         PlayerService.shared.resetForMusicAccountChange()
-        if provider != .netease {
-            if provider == .qishui { try QishuiMusicAPI.shared.logout() }
-            else if provider == .bodian { try BodianMusicAPI.shared.logout() }
-            else if provider == .qq { QQMusicAuth.shared.logout() } else { KugouMusicAuth.shared.logout() }
-            MusicProviderContext.shared.activate(provider)
-            await changeProvider(provider)
-            return
-        }
-        let cookies = NeteaseClient.shared.authenticationCookies()
-        let revokeSession = SyncService.shared.shouldRevokeLoginSession(accountID: authenticatedAccountID)
-        try NeteaseClient.shared.clearAuthCookies()
-        bootstrapGeneration += 1
-        AccountSnapshotStorage.shared.clear()
-        applyProfile(nil, binding: nil)
-        if revokeSession { try await NeteaseAPI.logout(detachedCookies: cookies) }
-    }
-
-    /// Verify a received session in isolation. A failed or superseded import must
-    /// leave the current device's cookies, profile and library intact.
-    func importLogin(accountID: Int, cookies: [String: String], authorization: () -> Bool) async throws {
-        guard accountID > 0, cookies["MUSIC_U"]?.isEmpty == false else { throw SyncError.invalidRecord }
-        guard authorization() else { throw CancellationError() }
-        let generation = bootstrapGeneration
-        let binding = NeteaseClient.shared.authenticationFingerprint
-        let candidate = NeteaseClient(configuration: .ephemeral, persistsCookies: false)
-        candidate.setCookies(cookies)
-        guard let verified = try await NeteaseAPI.userAccount(using: candidate),
-              verified.userId == accountID else { throw NeteaseAPIError.needLogin }
-        guard authorization(), generation == bootstrapGeneration,
-              binding == NeteaseClient.shared.authenticationFingerprint else { throw CancellationError() }
-        try NeteaseClient.shared.replaceAuthentication(with: candidate.authenticationCookies())
-        bootstrapGeneration += 1
-        PlayerService.shared.suspendForAccountChange()
-        UserDefaults.standard.removeObject(forKey: "auth.lastCookieRefresh")
-        applyProfile(verified, binding: NeteaseClient.shared.authenticationFingerprint)
-        saveSnapshot()
+        if provider == .qishui { try QishuiMusicAPI.shared.logout() }
+        else { KugouMusicAuth.shared.logout() }
+        MusicProviderContext.shared.activate(provider)
+        await changeProvider(provider)
     }
 
     private func bootstrapPlatform() async {
@@ -327,19 +247,13 @@ final class AccountStore: ObservableObject {
         let generation = bootstrapGeneration
         defer { if generation == bootstrapGeneration { isBootstrapped = true } }
         guard hasAuthCookie else { applyProfile(nil, binding: nil); return }
-        if provider == .qq {
-            await QQMusicAuth.shared.refreshCredentialIfNeeded()
-            guard generation == bootstrapGeneration, provider == .qq, hasAuthCookie else { return }
-            scheduleQQCredentialRenewal()
-        }
         guard let cached = platformProfile(), generation == bootstrapGeneration else { return }
         applyProfile(cached, binding: currentAuthenticationFingerprint)
         try? MusicAccountManager.shared.rememberCurrent()
-        if provider == .qq || provider == .qishui {
+        if provider == .qishui {
             // 先用缓存资料显示，再向平台拉取真实昵称和头像
-            let active = provider
-            if active == .qq { await QQMusicAuth.shared.fetchProfile() } else { await QishuiMusicAPI.shared.refreshProfile() }
-            guard generation == bootstrapGeneration, provider == active, hasAuthCookie else { return }
+            await QishuiMusicAPI.shared.refreshProfile()
+            guard generation == bootstrapGeneration, provider == .qishui, hasAuthCookie else { return }
             if let refreshed = platformProfile(), refreshed != cached {
                 applyProfile(refreshed, binding: currentAuthenticationFingerprint)
                 try? MusicAccountManager.shared.rememberCurrent()
@@ -349,30 +263,11 @@ final class AccountStore: ObservableObject {
         if generation == bootstrapGeneration, provider.supports(.collectionArtists) { await refreshSublists(force: true) }
     }
 
-    /// Keeps the active QQ login alive: renews musickey ahead of expiry while the app runs.
-    /// The sleep uses the continuous clock, so a check overdue after system sleep or app
-    /// suspension fires as soon as the app runs again.
-    private func scheduleQQCredentialRenewal() {
-        qqRenewalTask?.cancel()
-        qqRenewalTask = Task { [weak self] in
-            let auth = QQMusicAuth.shared
-            while !Task.isCancelled, let delay = auth.nextRenewalCheckDelay() {
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled, let self, self.provider == .qq, auth.isLoggedIn else { return }
-                if await auth.refreshCredentialIfNeeded(), self.provider == .qq {
-                    try? MusicAccountManager.shared.rememberCurrent()
-                }
-            }
-        }
-    }
-
     private func platformProfile() -> UserProfile? {
         let userID: String, nickname: String, avatar: String?
         switch provider {
         case .qishui: (userID, nickname, avatar) = (QishuiMusicAPI.shared.userID, QishuiMusicAPI.shared.nickname, QishuiMusicAPI.shared.credentials["avatar"])
-        case .bodian: (userID, nickname, avatar) = (BodianMusicAPI.shared.userID, BodianMusicAPI.shared.nickname, BodianMusicAPI.shared.avatarURL)
-        case .qq: (userID, nickname, avatar) = (QQMusicAuth.shared.uin, QQMusicAuth.shared.nickname, QQMusicAuth.shared.exportedCredentials["logo"])
-        case .kugou, .netease: (userID, nickname, avatar) = (KugouMusicAuth.shared.userId, KugouMusicAuth.shared.nickname, KugouMusicAuth.shared.avatarURL?.absoluteString)
+        case .kugou: (userID, nickname, avatar) = (KugouMusicAuth.shared.userId, KugouMusicAuth.shared.nickname, KugouMusicAuth.shared.avatarURL?.absoluteString)
         }
         let vip = provider == .kugou ? KugouMusicAuth.shared.vipType : 0
         let id = PlatformMusicAPI.identifier(provider: provider, kind: "account", value: userID)
@@ -393,22 +288,17 @@ final class AccountStore: ObservableObject {
             try MusicProviderContext.shared.check(ticket)
             guard libraryRefresh.accepts(refresh) else { return }
             userPlaylists = playlists
-            if provider == .qq {
-                let favorites = try await PlatformMusicAPI.shared.favorites()
-                try MusicProviderContext.shared.check(ticket)
-                guard libraryRefresh.accepts(refresh), mutation == mutationRevision, pendingPlatformLikes.isEmpty else { return }
-                likedTrackIDs = Set(favorites.map(\.id))
-            } else if let liked = playlists.first(where: \.isLikedSongsList) {
+            if let liked = playlists.first(where: \.isLikedSongsList) {
                 let favorites = try await PlatformMusicAPI.shared.playlistDetail(id: liked.id).playlist.tracks
                 try MusicProviderContext.shared.check(ticket)
                 guard libraryRefresh.accepts(refresh), mutation == mutationRevision,
-                      (provider != .qishui && provider != .bodian) || pendingPlatformLikes.isEmpty else { return }
+                      provider != .qishui || pendingPlatformLikes.isEmpty else { return }
                 likedTrackIDs = Set(favorites.map(\.id))
             } else if provider == .qishui {
                 guard mutation == mutationRevision, pendingPlatformLikes.isEmpty else { return }
                 likedTrackIDs = []
             }
-            if provider == .qishui || provider == .qq || provider == .bodian { NowPlayingManager.shared.refreshLikeState() }
+            if provider == .qishui { NowPlayingManager.shared.refreshLikeState() }
             success = true
             sublistsError = nil
             libraryRevision += 1
@@ -434,23 +324,6 @@ final class AccountStore: ObservableObject {
         }
         DownloadManager.shared.activate(accountScope: offlineScope)
     }
-
-    private func saveSnapshot() {
-        guard provider == .netease else { return }
-        guard let profile, let binding = profileBinding, binding == NeteaseClient.shared.authenticationFingerprint else { return }
-        try? AccountSnapshotStorage.shared.save(.init(authenticationFingerprint: binding, profile: profile,
-                                                      likedTrackIDs: likedTrackIDs, playlists: userPlaylists, savedAt: Date()))
-    }
-
-    /// Refresh the login cookie at most once per calendar day.
-    private func refreshCookieIfNeeded() async {
-        let key = "auth.lastCookieRefresh"
-        let today = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
-        guard UserDefaults.standard.double(forKey: key) < today else { return }
-        UserDefaults.standard.set(today, forKey: key)
-        await NeteaseAPI.refreshLogin()
-    }
-}
 
 // MARK: - Toasts
 

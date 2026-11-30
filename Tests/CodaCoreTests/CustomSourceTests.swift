@@ -67,7 +67,9 @@ struct CustomSourceTests {
         #expect(CustomUnblockSource.tokens(for: .hires, declared: ["128k", "320k", "flac"]) == ["flac", "320k", "128k"])
         #expect(CustomUnblockSource.tokens(for: .standard, declared: ["flac"]) == ["flac"])
         #expect(CustomUnblockSource.tokens(for: .exhigh, declared: []) == ["320k", "128k"])
-        #expect(CustomUnblockSource.platforms(for: .bodian, declared: ["kw": [], "wy": []]) == ["kw", "wy"])
+        #expect(CustomUnblockSource.platforms(for: .qishui, declared: ["kw": [], "wy": []]) == [])
+        #expect(CustomUnblockSource.platforms(for: .kugou, declared: ["kw": [], "wy": []]) == [])
+        #expect(CustomUnblockSource.platforms(for: .qishui, declared: ["kg": []]) == ["kg"])
     }
 
     @Test func acceptsAddressesWithUnescapedText() {
@@ -99,7 +101,7 @@ struct CustomSourceTests {
         """
         let store = CustomSourceStore(fileURL: file)
         try await store.importScript(Data(script.utf8), fileName: "x.js")
-        let query = UnblockQuery(origin: .netease, title: "歌", artists: ["人"], album: "", durationMS: 1000, neteaseID: 1)
+        let query = UnblockQuery(origin: .kugou, title: "歌", artists: ["人"], album: "", durationMS: 1000)
         do {
             _ = try await CustomUnblockSource().resolve(query, quality: .exhigh, store: store)
             Issue.record("expected a failure")
@@ -163,9 +165,9 @@ struct CustomSourceTests {
 
     @Test func triesTheTracksOwnPlatformFirst() {
         let declared: LXScriptRuntime.Capabilities = ["wy": [], "tx": [], "kg": [], "kw": []]
-        #expect(CustomUnblockSource.platforms(for: .qq, declared: declared) == ["tx", "wy", "kg"])
-        #expect(CustomUnblockSource.platforms(for: .qishui, declared: declared) == ["wy", "tx", "kg"])
-        #expect(CustomUnblockSource.platforms(for: .netease, declared: ["kg": []]) == ["kg"])
+        #expect(CustomUnblockSource.platforms(for: .kugou, declared: declared) == ["kg"])
+        #expect(CustomUnblockSource.platforms(for: .qishui, declared: declared) == ["kg"])
+        #expect(CustomUnblockSource.platforms(for: .kugou, declared: ["kg": []]) == ["kg"])
     }
 
     @Test @MainActor func importsReplaceSourcesWithTheSameName() async throws {

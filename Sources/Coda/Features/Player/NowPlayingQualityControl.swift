@@ -171,7 +171,7 @@ struct NowPlayingQualityControl: View {
         loading = true
         failed = false
         do {
-            let result = try await NeteaseAPI.songAudioQualityOptions(id: id)
+            let result = try await PlatformMusicAPI.shared.songAudioQualityOptions(id: id)
             guard !Task.isCancelled, player.currentTrack?.id == id, account.offlineScope == scope else { return }
             qualities = result
             loading = false

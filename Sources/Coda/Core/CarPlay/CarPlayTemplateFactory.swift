@@ -111,7 +111,7 @@ enum CarPlayTemplateFactory {
 
         if !upcoming.isEmpty {
             // CarPlay silently drops anything past CPListTemplate.maximumItemCount, so cap
-            // explicitly at the framework's own limit rather than a guessed number — a NetEase
+            // explicitly at the framework's own limit rather than a guessed number — a
             // queue is routinely longer than that. The section header still reports the real
             // total so the driver can tell the list is partial.
             let limit = max(0, CPListTemplate.maximumItemCount - (current == nil ? 0 : 1))
@@ -164,7 +164,7 @@ extension CarPlayTemplateFactory {
     /// things off. When FM mode is on we lead with the currently playing track
     /// (assuming we already have one loaded) so the driver can see at a glance
     /// what they're listening to — that's the "Now Roaming" row. If FM is on but
-    /// the first track hasn't loaded yet (we're still talking to NetEase),
+    /// the first track hasn't loaded yet (recommendations are still loading),
     /// we drop in a small "Preparing roaming…" placeholder so the tab doesn't look
     /// broken in the meantime.
     ///
@@ -247,14 +247,13 @@ struct CarPlayLibraryModel {
 
 /// Four sub-entries under the "My Music" section, matching the App's IOSLibraryView.
 enum CarPlayLibraryEntry {
-    case liked, daily, recents, cloud
+    case liked, daily, recents
 
     var title: String {
         switch self {
         case .liked: return "我喜欢的音乐"
         case .daily: return "每日推荐"
         case .recents: return "最近播放"
-        case .cloud: return "音乐云盘"
         }
     }
 
@@ -263,7 +262,6 @@ enum CarPlayLibraryEntry {
         case .liked: return "heart.fill"
         case .daily: return "calendar"
         case .recents: return "clock.fill"
-        case .cloud: return "icloud.fill"
         }
     }
 }
@@ -284,7 +282,6 @@ extension CarPlayTemplateFactory {
         }
         myMusicItems.append(makeEntryItem(.daily, onTap: onEntryTap))
         myMusicItems.append(makeEntryItem(.recents, onTap: onEntryTap))
-        myMusicItems.append(makeEntryItem(.cloud, onTap: onEntryTap))
 
         var sections: [CPListSection] = [
             CPListSection(items: myMusicItems, header: "我的音乐", sectionIndexTitle: nil)
@@ -327,15 +324,14 @@ extension CarPlayTemplateFactory {
 
 // MARK: - Recommend tab feature cards
 
-/// Three feature entries in the "Today's Picks" section, matching App HomeView's FeatureCard.
+/// Two feature entries in the "Today's Picks" section, matching App HomeView's FeatureCard.
 enum CarPlayRecommendFeature {
-    case daily, fm, heartbeat
+    case daily, fm
 
     var title: String {
         switch self {
         case .daily: return "每日推荐"
         case .fm: return "私人漫游"
-        case .heartbeat: return "心动模式"
         }
     }
 
@@ -343,7 +339,6 @@ enum CarPlayRecommendFeature {
         switch self {
         case .daily: return "根据你的口味生成"
         case .fm: return "从喜欢的歌开始漫游"
-        case .heartbeat: return "你的红心歌曲和相似推荐"
         }
     }
 
@@ -351,17 +346,14 @@ enum CarPlayRecommendFeature {
         switch self {
         case .daily: return "calendar"
         case .fm: return "wave.3.right.circle.fill"
-        case .heartbeat: return "heart.circle.fill"
         }
     }
 }
 
-// MARK: - Radar playlists / new albums / recommended artists
-
-typealias CarPlayRadarPlaylist = NeteaseAPI.RadarPlaylist
+// MARK: - New albums / recommended artists
 
 extension CarPlayTemplateFactory {
-    /// The "Today's Picks" section at the top of the Recommend tab — three feature entry rows.
+    /// The "Today's Picks" section at the top of the Recommend tab — two feature entry rows.
     /// Only shown when logged in; the caller skips this section otherwise.
     static func recommendFeatureSections(
         onTap: @escaping (CarPlayRecommendFeature) -> Void
@@ -369,7 +361,6 @@ extension CarPlayTemplateFactory {
         let items = [
             makeFeatureItem(.daily, onTap: onTap),
             makeFeatureItem(.fm, onTap: onTap),
-            makeFeatureItem(.heartbeat, onTap: onTap),
         ]
         return [CPListSection(items: items, header: "今日推荐", sectionIndexTitle: nil)]
     }
@@ -389,27 +380,9 @@ extension CarPlayTemplateFactory {
     }
 }
 
-// MARK: - Radar / new album / top artist sections
+// MARK: - New album / top artist sections
 
 extension CarPlayTemplateFactory {
-    /// Radar playlist section: one `CPListItem` per radar (with cover), tapping opens the playlist detail.
-    static func radarPlaylistSections(
-        _ radars: [CarPlayRadarPlaylist],
-        onTap: @escaping (CarPlayRadarPlaylist) -> Void
-    ) -> [CPListSection] {
-        let items = radars.map { radar -> CPListItem in
-            let item = CPListItem(text: radar.title, detailText: radar.subtitle)
-            item.accessoryType = .none
-            item.handler = { _, completion in
-                onTap(radar)
-                completion()
-            }
-            fillArtwork(item, from: radar.coverURL)
-            return item
-        }
-        return [CPListSection(items: items, header: "雷达歌单", sectionIndexTitle: nil)]
-    }
-
     /// New albums section.
     static func newAlbumSections(
         _ albums: [AlbumSummary],

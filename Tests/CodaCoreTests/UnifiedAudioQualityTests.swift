@@ -35,9 +35,9 @@ struct UnifiedAudioQualityTests {
         }
     }
     @Test func estimatesAreExplicitAndComputedFromResourceBytes() {
-        let rates = QQMusicAPI.averageBitrates(file: ["size_flac": 25863277, "size_320mp3": 7688557], duration: 192)
-        #expect(AudioQualityOption.unifiedTitle(quality: .lossless, bitrate: rates["F000"], estimated: true) == "无损 · 约1077.6 kbps")
-        #expect(QQMusicAPI.averageBitrates(file: ["size_flac": 1], duration: 0).isEmpty)
+        let rate = AudioQualityOption.estimatedBitrate(byteCount: 25863277, durationSeconds: 192)
+        #expect(AudioQualityOption.unifiedTitle(quality: .lossless, bitrate: rate, estimated: true) == "无损 · 约1077.6 kbps")
+        #expect(AudioQualityOption.estimatedBitrate(byteCount: 1, durationSeconds: 0) == nil)
     }
     @Test func highQualityOffersOneBestResourceAndKeeps192When320IsAbsent() {
         let lower = AudioQualityOption(quality: .higher, title: "高品质 · 192 kbps")

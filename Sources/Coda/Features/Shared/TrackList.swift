@@ -16,7 +16,6 @@ enum TrackRowStyle {
 
 enum RecommendationContext {
     case daily
-    case radar
 }
 
 /// Song rows need playback identity and indicator state, never the playback clock.
@@ -88,7 +87,6 @@ struct TrackRow: View {
     #if os(iOS)
     @State private var addToPlaylistTrack: Track?
     #endif
-    @State private var reducingRecommendationIDs: Set<Int> = []
     /// Only this track's download state, so another row's transfer cannot
     /// re-evaluate this body four times a second.
     @ObservedObject private var downloadState: TrackDownloadState
@@ -121,7 +119,6 @@ struct TrackRow: View {
 
     private var isCurrent: Bool { playback.snapshot.trackID == track.id }
     private var isHovering: Bool { hoveredTrackID == track.id }
-    private var isReducingRecommendation: Bool { reducingRecommendationIDs.contains(track.id) }
     private var isOffline: Bool { downloadState.isOffline }
     private var isPlayable: Bool { playability == .playable || isOffline }
     private var needsNetwork: Bool { downloadState.needsNetwork }
@@ -472,9 +469,6 @@ struct TrackRow: View {
             player.addToPlayNext(track)
         }
         Divider()
-        if account.provider == .qq {
-            Button("歌曲相关内容") { openDestination(.qqBrowse(.songRelated(track.id))) }
-        }
         let liked = account.isLiked(track.id)
         if account.provider.supportsFavoriteChanges {
         Button(liked ? String(localized: "从「我喜欢」中移除") : String(localized: "添加到「我喜欢」")) {
@@ -497,7 +491,10 @@ struct TrackRow: View {
             Button("从歌单中删除", role: .destructive) {
                 Task {
                     do {
-                        try await NeteaseAPI.playlistTracks(op: "del", playlistID: pid, trackIDs: [track.id])
+                        switch account.provider {
+                        case .kugou: try await PlatformMusicAPI.shared.removeKugouPlaylistTracks(id: pid, trackIDs: [track.id])
+                        case .qishui: try await PlatformMusicAPI.shared.updateQishuiPlaylistTracks(id: pid, trackIDs: [track.id], adding: false)
+                        }
                         onRemoved?()
                         ToastCenter.shared.show(String(localized: "已从歌单中删除"))
                     } catch {
@@ -506,26 +503,6 @@ struct TrackRow: View {
                 }
             }
         }
-        #if os(macOS)
-        if !account.isLiked(track.id), let onRecommendationReduced {
-            Button(String(localized: "减少推荐"), role: .destructive) {
-                guard !isReducingRecommendation else { return }
-                let trackID = track.id
-                reducingRecommendationIDs.insert(trackID)
-                Task {
-                    defer { reducingRecommendationIDs.remove(trackID) }
-                    do {
-                        let replacement = try await NeteaseAPI.dislikeRecommendedSong(id: track.id)
-                        onRecommendationReduced(replacement)
-                        ToastCenter.shared.show(String(localized: "已减少推荐"))
-                    } catch {
-                        ToastCenter.shared.show(error.localizedDescription)
-                    }
-                }
-            }
-            .disabled(isReducingRecommendation)
-        }
-        #endif
         Divider()
         if track.album.id != 0 {
             Button("查看专辑") {
@@ -538,10 +515,6 @@ struct TrackRow: View {
             }
         }
         Divider()
-        Button("复制链接") {
-            Platform.copyToPasteboard(string: "https://music.163.com/#/song?id=\(track.id)")
-            ToastCenter.shared.show(String(localized: "链接已复制"))
-        }
         if let url = track.musicShareURL {
             ShareLink(item: url) {
                 Text("分享")

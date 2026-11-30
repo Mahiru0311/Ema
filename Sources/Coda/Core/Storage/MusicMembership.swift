@@ -2,50 +2,13 @@ import Foundation
 
 enum MusicMembership: String, Codable {
     case qishuiVIP = "汽水会员"
-    case bodianVIP = "波点会员"
-    case bodianBigVIP = "波点大会员"
     case unknown = "会员状态未知"
     case none = "非会员"
-    case neteasePackage = "音乐包"
-    case neteaseVIP = "黑胶VIP"
-    case neteaseSVIP = "黑胶SVIP"
-    case qqGreen = "绿钻"
-    case qqDeluxe = "豪华绿钻"
-    case qqSuper = "超级会员"
     case kugouVIP = "VIP会员"
     case kugouDeluxe = "豪华VIP"
     case kugouSuper = "超级VIP"
 
     var isMember: Bool { self != .unknown && self != .none }
-
-    static func netease(_ response: [String: Any], now: Date = Date()) -> Self {
-        guard integer(response["code"]) == 200, let data = response["data"] as? [String: Any] else { return .unknown }
-        let products: [(String, Self)] = [("redplus", .neteaseSVIP), ("associator", .neteaseVIP), ("musicPackage", .neteasePackage)]
-        var recognized = false
-        for (key, tier) in products {
-            guard let product = data[key] as? [String: Any], let end = expiry(product["expireTime"]) else { continue }
-            recognized = true
-            if end > now { return tier }
-        }
-        return recognized ? .none : .unknown
-    }
-
-    static func qq(_ response: [String: Any], now: Date = Date()) -> Self {
-        guard integer(response["code"]) == 0,
-              let rpc = response["req_0"] as? [String: Any], integer(rpc["code"]) == 0,
-              let data = rpc["data"] as? [String: Any], let identity = data["identity"] as? [String: Any] else { return .unknown }
-        func active(_ flag: String, end: String) -> Bool {
-            guard (integer(identity[flag]) ?? 0) > 0 else { return false }
-            return expiry(identity[end]).map { $0 > now } ?? true
-        }
-        // `svip` is a green-diamond identity in this RPC. The separate
-        // HugeVip flag identifies QQ Music's super subscription.
-        if active("HugeVip", end: "HugeVipEnd") { return .qqSuper }
-        if active("LMFlag", end: "LMEnd") || active("svip", end: "overdate") { return .qqDeluxe }
-        if active("vip", end: "overdate") { return .qqGreen }
-        let flags = ["HugeVip", "LMFlag", "svip", "vip"].compactMap { integer(identity[$0]) }
-        return flags.isEmpty ? .unknown : .none
-    }
 
     static func kugou(_ response: [String: Any], now: Date = Date()) -> Self {
         guard integer(response["status"]) == 1,

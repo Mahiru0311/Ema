@@ -4,27 +4,19 @@ import Foundation
 /// custom sources, or one of the app's own platforms other than the track's own.
 enum AudioSourceID: String, CaseIterable, Hashable, Sendable {
     case custom
-    case netease
-    case qq
     case kugou
     case qishui
 
-    /// Bodian has no unblock source of its own.
     init?(platform: MusicProvider) {
         switch platform {
-        case .netease: self = .netease
-        case .qq: self = .qq
         case .kugou: self = .kugou
         case .qishui: self = .qishui
-        case .bodian: return nil
         }
     }
 
     var platform: MusicProvider? {
         switch self {
         case .custom: return nil
-        case .netease: return .netease
-        case .qq: return .qq
         case .kugou: return .kugou
         case .qishui: return .qishui
         }
@@ -78,42 +70,31 @@ struct UnblockQuery: Sendable, Hashable {
     let artists: [String]
     let album: String
     let durationMS: Int
-    /// The NetEase song ID when the track itself comes from NetEase.
-    let neteaseID: Int?
-    /// The track's own IDs on QQ Music or KuGou, for sources that take them directly.
+    /// The track's own ID on KuGou, for sources that take it directly.
     var platformSongID: Int? = nil
-    var qqMid: String? = nil
-    var qqMediaMid: String? = nil
     var kugouHash: String? = nil
     var kugouAlbumAudioID: String? = nil
-    /// Bodian serves Kuwo's catalog under the same music IDs.
-    var kuwoID: String? = nil
 
     init(track: Track) {
-        let platform = track.platformSong.map { MusicProvider(rawValue: $0.source.rawValue) ?? .netease } ?? .netease
+        let platform = track.platformSong.map { MusicProvider(rawValue: $0.source.rawValue) ?? .kugou } ?? .kugou
         origin = platform
         title = track.name
         artists = track.artists.map(\.name).filter { !$0.isEmpty }
         album = track.album.name
         durationMS = track.durationMS
-        neteaseID = platform == .netease && track.id > 0 ? track.id : nil
         if let song = track.platformSong {
             platformSongID = song.id
-            qqMid = song.qqMid
-            qqMediaMid = song.qqMediaMid
             kugouHash = song.kugouHash
             kugouAlbumAudioID = song.kugouAlbumAudioId
-            kuwoID = song.bodian?.musicID
         }
     }
 
-    init(origin: MusicProvider, title: String, artists: [String], album: String, durationMS: Int, neteaseID: Int? = nil) {
+    init(origin: MusicProvider, title: String, artists: [String], album: String, durationMS: Int) {
         self.origin = origin
         self.title = title
         self.artists = artists
         self.album = album
         self.durationMS = durationMS
-        self.neteaseID = neteaseID
     }
 
     var keyword: String {

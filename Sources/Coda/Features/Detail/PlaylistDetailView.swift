@@ -81,10 +81,7 @@ struct PlaylistDetailView: View {
     /// Keep its real header mounted while the async snapshot/network load fills
     /// in the tracks, rather than swapping a skeleton for a different hierarchy.
     private var displayedDetail: PlaylistDetail? {
-        if model.loadedScope == account.offlineScope, var detail = model.detail {
-            if account.provider == .qq, let summary = account.createdPlaylists.first(where: { $0.id == playlistID }) {
-                detail.name = summary.name
-            }
+        if model.loadedScope == account.offlineScope, let detail = model.detail {
             return detail
         }
         guard account.authenticatedAccountID != nil,
@@ -163,7 +160,10 @@ struct PlaylistDetailView: View {
         Task {
             defer { isDeleting = false }
             do {
-                try await NeteaseAPI.deletePlaylist(id: playlistID)
+                switch account.provider {
+                case .kugou: try await PlatformMusicAPI.shared.deleteKugouPlaylist(id: playlistID)
+                case .qishui: try await PlatformMusicAPI.shared.deleteQishuiPlaylist(id: playlistID)
+                }
                 await account.refreshLibrary()
                 ToastCenter.shared.show("歌单已删除")
                 if let onDeleted { onDeleted() } else { dismiss() }
@@ -334,10 +334,6 @@ struct PlaylistDetailView: View {
                         Label("歌单简介", systemImage: "text.alignleft")
                     }
                 }
-                if isLikedPlaylist {
-                    Button(action: startHeartbeat) { Label("心动", image: "HeartPulse") }
-                        .disabled(playable.isEmpty)
-                }
             if isOwnPlaylist, !isLikedPlaylist, account.provider.supportsPlaylistRename {
                 Button("重命名歌单") {
                     playlistName = detail.name
@@ -380,28 +376,10 @@ struct PlaylistDetailView: View {
     /// Gray tracks resolve from other sources, so every track is playable.
     private var playable: [Track] { model.orderedTracks }
 
-    private func startHeartbeat() {
-        Task {
-            guard let seed = playable.randomElement() else { return }
-            do {
-                let tracks = try await NeteaseAPI.intelligenceList(songID: seed.id, playlistID: playlistID)
-                guard !tracks.isEmpty else {
-                    ToastCenter.shared.show(String(localized: "心动模式暂时不可用"))
-                    return
-                }
-                player.play(tracks: tracks, source: .playlist(playlistID), context: .heartbeat)
-                ToastCenter.shared.show(String(localized: "已开启心动模式"))
-            } catch {
-                ToastCenter.shared.show(error.localizedDescription)
-            }
-        }
-    }
-
     private func canSubscribe(_ detail: PlaylistDetail) -> Bool {
-        account.provider.supports(.playlistSubscriptions) && account.isLoggedIn && !isOwnPlaylist && !PlatformMusicAPI.shared.isQQRadio(detail.id) &&
+        account.provider.supports(.playlistSubscriptions) && account.isLoggedIn && !isOwnPlaylist &&
             (account.provider != .qishui || (detail.qishuiFeed == nil && detail.specialType != 5 &&
-                !PlatformMusicAPI.shared.isQishuiChart(detail.id))) &&
-            (account.provider != .bodian || PlatformMusicAPI.shared.isBodianCollectible(detail.id))
+                !PlatformMusicAPI.shared.isQishuiChart(detail.id)))
     }
 
     private func toggleSubscribe(_ detail: PlaylistDetail) {
@@ -412,7 +390,10 @@ struct PlaylistDetailView: View {
         Task {
             defer { isSubscribing = false }
             do {
-                try await NeteaseAPI.subscribePlaylist(id: detail.id, subscribe: target)
+                switch account.provider {
+                case .kugou: try await PlatformMusicAPI.shared.subscribeKugouPlaylist(id: detail.id, subscribe: target)
+                case .qishui: try await PlatformMusicAPI.shared.setQishuiCollection(.playlist, id: detail.id, saved: target)
+                }
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 model.detail?.subscribed = target
                 await account.refreshLibrary()

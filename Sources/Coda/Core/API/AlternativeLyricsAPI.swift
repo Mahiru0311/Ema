@@ -1,20 +1,17 @@
 // Adapted from WXRIW/Lyricify-Lyrics-Helper (Apache-2.0).
-// Swift port of QQMusic/LRCLIB/Kugou providers and KRC decoding; see ThirdPartyNotices.
+// Swift port of LRCLIB/Kugou providers and KRC decoding; see ThirdPartyNotices.
 import Foundation
 import zlib
 
 enum LyricsSource: String, CaseIterable, Identifiable {
-    case automatic, netease, qqMusic, kugou, qishui, bodian, lrclib
-    static let providers: [Self] = [.netease, .qqMusic, .kugou, .qishui, .bodian, .lrclib]
+    case automatic, kugou, qishui, lrclib
+    static let providers: [Self] = [.kugou, .qishui, .lrclib]
     var id: String { rawValue }
     var title: String {
         switch self {
         case .automatic: return "自动优选"
-        case .netease: return "网易云音乐"
-        case .qqMusic: return "QQ 音乐"
         case .kugou: return "酷狗音乐"
         case .qishui: return "汽水音乐"
-        case .bodian: return "波点音乐"
         case .lrclib: return "LRCLIB"
         }
     }
@@ -114,17 +111,8 @@ enum AlternativeLyricsAPI {
         try Task.checkCancellation()
         switch source {
         case .automatic: return []
-        case .netease:
-            // A QQ, Kugou or Qishui track's id is a local handle, not a Netease id.
-            guard track.platformSong == nil else { return [] }
-            let response = try await NeteaseAPI.lyric(id: track.id)
-            return [LyricsCandidate(source: .netease, id: String(track.id), title: track.name,
-                artists: track.artists.map(\.name), album: track.album.name, duration: track.duration,
-                response: response, matchedByID: true)]
-        case .qqMusic: return try await qqMusic(track)
         case .kugou: return try await kugou(track)
         case .qishui: return try await qishui(track)
-        case .bodian: return try await bodian(track)
         case .lrclib: return try await lrclib(track)
         }
     }
@@ -155,33 +143,6 @@ enum AlternativeLyricsAPI {
         return results
     }
 
-    /// Bodian serves Kuwo's word-timed lyrics to anyone; a Bodian track
-    /// names its own recording, others are matched by search.
-    private static func bodian(_ track: Track) async throws -> [LyricsCandidate] {
-        let api = await BodianMusicAPI.lyricsClient
-        if let id = track.platformSong?.bodian?.musicID {
-            let response = try await api.lyric(musicID: id)
-            return [LyricsCandidate(source: .bodian, id: id, title: track.name,
-                artists: track.artists.map(\.name), album: track.album.name, duration: track.duration,
-                response: response, matchedByID: true)]
-        }
-        let keyword = ([track.name] + track.artists.prefix(1).map(\.name)).joined(separator: " ")
-        let songs = try await api.searchSongs(keyword: keyword, limit: 15, offset: 0).songs
-        let matches = await rankedHits(songs.filter { $0.bodian != nil }, track: track) {
-            ($0.name, $0.bodian?.artists?.map(\.name) ?? [$0.artists], $0.album, $0.duration)
-        }
-        var results: [LyricsCandidate] = []
-        for song in matches.prefix(3) {
-            try Task.checkCancellation()
-            guard let id = song.bodian?.musicID, let response = try? await api.lyric(musicID: id),
-                  response.nolyric != true,
-                  let candidate = makeCandidate(source: .bodian, id: id, title: song.name,
-                      artists: song.bodian?.artists?.map(\.name) ?? [song.artists], album: song.album,
-                      duration: song.duration, response: response, track: track) else { continue }
-            results.append(candidate)
-        }
-        return results
-    }
 
     private static func request(_ base: String, query: [String: String] = [:], body: [String: Any]? = nil,
                                 referer: String? = nil) async throws -> [String: Any] {
@@ -190,7 +151,7 @@ enum AlternativeLyricsAPI {
         var request = URLRequest(url: components.url!, timeoutInterval: 18)
         // Third-party requests never share the music account's cookies.
         request.httpShouldHandleCookies = false
-        request.setValue("Coda/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("Ema/1.0", forHTTPHeaderField: "User-Agent")
         request.setValue(referer, forHTTPHeaderField: "Referer")
         if let body {
             request.httpMethod = "POST"
@@ -217,7 +178,7 @@ enum AlternativeLyricsAPI {
 
     /// The shared instrumental marker, for platforms that flag instrumentals
     /// outside the lyric text (Kugou's language, Qishui's vocal, LRCLIB's
-    /// instrumental) or in their own wording (QQ Music).
+    /// instrumental).
     static func instrumentalResponse() -> LyricResponse {
         var response = LyricResponse(lrc: .init(lyric: "[00:00.00]纯音乐，请欣赏"), tlyric: nil, romalrc: nil, yrc: nil,
                                      ytlrc: nil, yromalrc: nil, lyricUser: nil, transUser: nil, nolyric: nil, uncollected: nil)
@@ -275,131 +236,11 @@ enum AlternativeLyricsAPI {
         }
     }
 
-    private static func qqMusic(_ track: Track) async throws -> [LyricsCandidate] {
-        // A QQ Music track names its own recording; no search can do better.
-        // If that fetch fails, searching remains possible.
-        if let song = track.platformSong, song.source == .qq, let mid = song.qqMid, !mid.isEmpty {
-            do {
-                let response = try await qqLyrics(songID: song.id > 0 ? song.id : nil, mid: mid)
-                return [LyricsCandidate(source: .qqMusic, id: mid, title: track.name, artists: track.artists.map(\.name),
-                    album: track.album.name, duration: track.duration, response: response, matchedByID: true)]
-            } catch { try Task.checkCancellation() }
-        }
-        let body: [String: Any] = ["req_1": ["method": "DoSearchForQQMusicDesktop", "module": "music.search.SearchCgiService",
-            "param": ["num_per_page": 20, "page_num": 1, "query": "\(track.name) \(track.artistNames)", "search_type": 0]]]
-        let json = try await request("https://u6.y.qq.com/cgi-bin/musicu.fcg", body: body, referer: "https://c.y.qq.com/")
-        let req = json["req_1"] as? [String: Any]
-        let data = req?["data"] as? [String: Any]
-        let bodyData = data?["body"] as? [String: Any]
-        let songs = ((bodyData?["song"] as? [String: Any])?["list"] as? [[String: Any]] ?? []).filter { $0["mid"] is String }
-        func artists(_ song: [String: Any]) -> [String] {
-            (song["singer"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-        }
-        func album(_ song: [String: Any]) -> String? { (song["album"] as? [String: Any])?["name"] as? String }
-        let matches = await rankedHits(songs, track: track) {
-            ($0["title"] as? String ?? "", artists($0), album($0), ($0["interval"] as? NSNumber)?.doubleValue)
-        }
-        var results: [LyricsCandidate] = []
-        for song in matches.prefix(3) {
-            try Task.checkCancellation()
-            let mid = song["mid"] as! String
-            do {
-                let response = try await qqLyrics(songID: (song["id"] as? NSNumber)?.intValue, mid: mid)
-                if let candidate = makeCandidate(source: .qqMusic, id: mid, title: song["title"] as? String ?? "",
-                    artists: artists(song), album: album(song),
-                    duration: (song["interval"] as? NSNumber)?.doubleValue, response: response, track: track) {
-                    results.append(candidate)
-                }
-            } catch { try Task.checkCancellation() }
-        }
-        return results
-    }
 
-    private static func qqLyrics(songID: Int?, mid: String) async throws -> LyricResponse {
-        if let songID {
-            for requestsQRC in [true, false] {
-                do {
-                    let payload = try await qqPlayLyricInfo(songID: songID, mid: mid, requestsQRC: requestsQRC)
-                    let response = try qqLyricsResponse(payload, base64Encoded: true)
-                    guard response.yrc != nil else { return response }
-                    // QQ's line timeline may differ from its QRC timeline.
-                    // Preserve both so the shared parser can align translations.
-                    var fallbackLRC: String?
-                    do {
-                        let fallback = try await qqPlayLyricInfo(songID: songID, mid: mid, requestsQRC: false)
-                        fallbackLRC = try qqLyricsResponse(fallback, base64Encoded: true).lrc?.lyric
-                    } catch { try Task.checkCancellation() }
-                    return try qqLyricsResponse(payload, base64Encoded: true, fallbackLRC: fallbackLRC)
-                } catch { try Task.checkCancellation() }
-            }
-        }
-        let json = try await request("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
-            query: ["songmid": mid, "format": "json", "nobase64": "1", "g_tk": "5381", "platform": "yqq"],
-            referer: "https://c.y.qq.com/")
-        return try qqLyricsResponse(json, base64Encoded: false)
-    }
 
-    private static func qqPlayLyricInfo(songID: Int, mid: String, requestsQRC: Bool) async throws -> [String: Any] {
-        // Request QRC first, following MeloX's QQ Music client profile.
-        let body: [String: Any] = ["comm": ["ct": 11, "cv": "1003006", "uin": 0, "tmeAppID": "qqmusiclight"],
-            "req_0": ["module": "music.musichallSong.PlayLyricInfo", "method": "GetPlayLyricInfo",
-                      "param": ["songID": songID, "songMID": mid, "crypt": 1, "ct": 19, "cv": 2111,
-                                "trans": 1, "roma": 0, "qrc": requestsQRC ? 1 : 0,
-                                "qrc_t": 0, "lrc_t": 0, "trans_t": 0, "type": 0]]]
-        let data = try JSONSerialization.data(withJSONObject: body)
-        let json = try await request("https://u.y.qq.com/cgi-bin/musicu.fcg",
-            query: ["data": String(decoding: data, as: UTF8.self)], referer: "https://y.qq.com/")
-        guard (json["code"] as? Int) == 0,
-              let result = json["req_0"] as? [String: Any], (result["code"] as? Int) == 0,
-              let lyrics = result["data"] as? [String: Any] else { throw Failure.invalidResponse }
-        return lyrics
-    }
 
-    static func qqLyricsResponse(_ json: [String: Any], base64Encoded: Bool,
-                                 fallbackLRC: String? = nil) throws -> LyricResponse {
-        guard let original = json["lyric"] as? String else { throw Failure.invalidResponse }
-        func decoded(_ text: String) -> String? {
-            if !base64Encoded { return decodeEntities(text) }
-            // QRC remains encrypted hex even when the response says crypt=0.
-            if let decoded = QQMusicLyricDecoder.decode(text) { return decoded }
-            guard let data = Data(base64Encoded: text), let value = String(data: data, encoding: .utf8) else { return nil }
-            return decodeEntities(value)
-        }
-        guard let lrc = decoded(original) else { throw Failure.invalidResponse }
-        // QQ Music marks instrumentals with its own sentence, at "[00:00:00]".
-        if isQQInstrumental(lrc) { return instrumentalResponse() }
-        let translation = (json["trans"] as? String).flatMap(decoded).map { text in
-            text.components(separatedBy: .newlines).filter { line in
-                line.replacingOccurrences(of: #"\[[^\]]*\]"#, with: "", options: .regularExpression)
-                    .trimmingCharacters(in: .whitespacesAndNewlines) != "//"
-            }.joined(separator: "\n")
-        }
-        let yrc = QRCLyricNormalizer.normalize(lrc)
-        if !yrc.isEmpty {
-            let lines = LyricsParser.parseYRC(yrc)
-            guard lines.contains(where: { $0.words?.isEmpty == false }) else { throw Failure.invalidResponse }
-            let generatedLRC = lines.map { line in
-                let milliseconds = Int((line.time * 1000).rounded())
-                return String(format: "[%02d:%02d.%03d]%@", milliseconds / 60000,
-                              milliseconds / 1000 % 60, milliseconds % 1000, line.text)
-            }.joined(separator: "\n")
-            return try response(lrc: fallbackLRC ?? generatedLRC, translation: translation, yrc: yrc)
-        }
-        return try response(lrc: lrc, translation: translation)
-    }
 
-    private static func decodeEntities(_ text: String) -> String {
-        var value = text
-        for (entity, replacement) in [("&#39;", "'"), ("&apos;", "'"), ("&quot;", "\""), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")] {
-            value = value.replacingOccurrences(of: entity, with: replacement)
-        }
-        return value
-    }
 
-    static func isQQInstrumental(_ lyric: String) -> Bool {
-        let lines = lyric.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        return lines.count <= 10 && lines.contains { $0.contains("没有填词的纯音乐") || $0.contains("纯音乐，请欣赏") }
-    }
 
     private static func kugou(_ track: Track) async throws -> [LyricsCandidate] {
         // A Kugou track's hash names its recording; those hits need no metadata

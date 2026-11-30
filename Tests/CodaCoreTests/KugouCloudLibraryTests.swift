@@ -156,7 +156,7 @@ struct KugouCloudLibraryTests {
             let invalid = valid.merging(mutation) { _, new in new }
             #expect(throws: (any Error).self) { try KugouMusicAPI.downloadResource(json: invalid, track: track, accountScope: "kugou:12345") }
         }
-        #expect(throws: OfflineAudioError.invalidResource) { try KugouMusicAPI.downloadResource(json: valid, track: track, accountScope: "netease:12345") }
+        #expect(throws: OfflineAudioError.invalidResource) { try KugouMusicAPI.downloadResource(json: valid, track: track, accountScope: "kugou:other") }
     }
 
     @Test func kugouDownloadsCanBeAcquiredOfflineOnlyByTheirAccount() async throws {
@@ -192,9 +192,8 @@ struct KugouCloudChangeParsingTests {
         #expect(throws: (any Error).self) { try KugouMusicAPI.validateCloudChange(["status": 0, "error_code": 20018], action: "上传") }
     }
 
-    @Test func cloudChangesAreAvailableForKugouOnlyAlongsideNetease() {
+    @Test func cloudChangesAreAvailableForKugouOnly() {
         #expect(MusicProvider.kugou.supports(.cloudChanges))
-        #expect(MusicProvider.netease.supports(.cloudChanges))
-        #expect(!MusicProvider.qq.supports(.cloudChanges))
+        #expect(!MusicProvider.qishui.supports(.cloudChanges))
     }
 }

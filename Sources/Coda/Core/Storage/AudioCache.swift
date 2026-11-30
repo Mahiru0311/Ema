@@ -1,7 +1,8 @@
 import Foundation
 
 enum AudioCacheSource: Codable, Equatable, Sendable {
-    case netease
+    /// The track's own platform (Kugou or Qishui).
+    case official
     case unblock(String)
 }
 

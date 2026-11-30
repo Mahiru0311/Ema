@@ -4,7 +4,7 @@ import Testing
 
 @Suite("Audio source track matcher tests")
 struct AudioSourceTrackMatcherTests {
-    private let query = UnblockQuery(origin: .qq, title: "Blue Moon (Live)", artists: ["Example Artist"],
+    private let query = UnblockQuery(origin: .qishui, title: "Blue Moon (Live)", artists: ["Example Artist"],
                                      album: "Album", durationMS: 180_000)
 
     @Test func acceptsMatchingTitleArtistAndDuration() {
@@ -19,7 +19,7 @@ struct AudioSourceTrackMatcherTests {
     }
 
     @Test func ignoresBracketedAnnotationsButKeepsVersions() {
-        let plain = UnblockQuery(origin: .netease, title: "晴天", artists: ["周杰伦"], album: "", durationMS: 269_000)
+        let plain = UnblockQuery(origin: .kugou, title: "晴天", artists: ["周杰伦"], album: "", durationMS: 269_000)
         #expect(AudioSourceTrackMatcher.score(plain, candidate("晴天 (电影《不能说的秘密》插曲)", "周杰伦", 269_000)) != nil)
         #expect(AudioSourceTrackMatcher.score(plain, candidate("晴天 (Live)", "周杰伦", 269_000)) == nil)
         #expect(AudioSourceTrackMatcher.score(plain, candidate("晴天 (伴奏)", "周杰伦", 269_000)) == nil)

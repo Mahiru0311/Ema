@@ -229,7 +229,7 @@ struct AddToPlaylistContent: View {
                snapshot.detail.trackIds.contains(where: { $0.id == track.id }) {
                 included.insert(playlist.id)
             }
-            if let detail = try? await NeteaseAPI.playlistDetail(id: playlist.id).playlist {
+            if let detail = try? await PlatformMusicAPI.shared.playlistDetail(id: playlist.id).playlist {
                 guard !Task.isCancelled, account.offlineScope == scope else { return }
                 if detail.trackIds.contains(where: { $0.id == track.id }) { included.insert(playlist.id) }
                 else { included.remove(playlist.id) }
@@ -256,13 +256,15 @@ struct AddToPlaylistContent: View {
                 let id: Int
                 if let playlist { id = playlist.id }
                 else {
-                    guard let created = try await NeteaseAPI.createPlaylist(name: name, isPrivate: false) else {
-                        ToastCenter.shared.show("收藏失败：未能创建歌单")
-                        return
+                    switch account.provider {
+                    case .kugou: id = try await PlatformMusicAPI.shared.createKugouPlaylist(name: name, isPrivate: false)
+                    case .qishui: id = try await PlatformMusicAPI.shared.createQishuiPlaylist(name: name, isPrivate: false)
                     }
-                    id = created
                 }
-                try await NeteaseAPI.playlistTracks(op: "add", playlistID: id, trackIDs: [track.id])
+                switch account.provider {
+                case .kugou: try await PlatformMusicAPI.shared.addKugouPlaylistTracks(id: id, trackIDs: [track.id])
+                case .qishui: try await PlatformMusicAPI.shared.updateQishuiPlaylistTracks(id: id, trackIDs: [track.id], adding: true)
+                }
                 ToastCenter.shared.show("已收藏到「\(name)」")
                 onClose()
                 await account.refreshLibrary()

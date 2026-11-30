@@ -40,7 +40,7 @@ struct DailySongsView: View {
                         .frame(minHeight: 300)
                 } else if tracks.isEmpty {
                     EmptyStateView(icon: "calendar.badge.clock", title: "暂无推荐歌曲",
-                                   subtitle: account.provider == .netease ? "多听几首歌培养口味，每天 6:00 更新" : "稍后刷新重试")
+                                   subtitle: "稍后刷新重试")
                         .frame(minHeight: 300)
                 }
                 if !displayed.isEmpty {
@@ -48,7 +48,7 @@ struct DailySongsView: View {
                         tracks: displayed,
                         source: .daily,
                         context: .daily,
-                        recommendationContext: account.provider.supports(.recommendationFeedback) ? .daily : nil,
+                        recommendationContext: nil,
                         onRecommendationReduced: { rejected, replacement in
                             replacements[rejected.id] = replacement
                         }
@@ -77,7 +77,7 @@ struct DailySongsView: View {
     private func libraryHeader(displayed: [Track]) -> some View {
         MusicLibraryHeader(title: pageTitle, icon: "calendar",
                            tracks: tracks,
-                           subtitle: account.provider == .netease ? String(localized: "根据你的音乐口味 · 每天 6:00 更新") : account.provider.name,
+                           subtitle: account.provider.name,
                            filter: $filter, sort: $sort) {
             player.play(tracks: displayed, source: .daily, context: .daily)
         }
@@ -89,7 +89,7 @@ struct DailySongsView: View {
             title: pageTitle,
             subtitle: account.provider.name,
             avatarURL: nil,
-            metadataText: account.provider == .netease ? "\(tracks.count) 首歌曲 · 每天 6:00 更新" : "\(tracks.count) 首歌曲",
+            metadataText: "\(tracks.count) 首歌曲",
             filter: $filter, searchFocused: $searchFocused,
             searchPlaceholder: String(localized: "在推荐中搜索")
         ) {
@@ -123,8 +123,8 @@ struct DailySongsView: View {
     private func load(force: Bool = true, afresh: Bool = false) async {
         let binding = MusicProviderContext.shared.authenticationKey
         await resource.load(lifetime: 86_400, key: SidebarResources.dailyPeriod(), force: force) {
-            guard account.isLoggedIn else { throw NeteaseAPIError.needLogin }
-            return try await NeteaseAPI.dailyRecommendSongs(afresh: afresh)
+            guard account.isLoggedIn else { throw MusicAPIError.needLogin }
+            return try await PlatformMusicAPI.shared.recommendations()
         }
         if afresh, !Task.isCancelled, resource.error == nil,
            binding == MusicProviderContext.shared.authenticationKey { replacements = [:] }

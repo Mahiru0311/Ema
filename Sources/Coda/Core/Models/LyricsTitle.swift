@@ -120,7 +120,7 @@ struct LyricsTitle: Equatable {
 }
 
 /// Artist names differ by script across catalogs: Japanese shinjitai
-/// ("久石譲" on Netease, "久石让" on QQ Music) is not traditional Chinese, so
+/// ("久石譲" in one catalog, "久石让" in another) is not traditional Chinese, so
 /// the Traditional-Simplified transform leaves it alone.
 enum LyricsArtistName {
     static func key(_ name: String) -> String {
@@ -167,10 +167,10 @@ final class LyricsArtistAliases: @unchecked Sendable {
         names[artistID, default: []].formUnion(aliases.map(LyricsArtistName.key).filter { !$0.isEmpty })
     }
 
-    /// Loads aliases for a Netease catalog track; other catalogs' artist ids
-    /// are local handles with no alias endpoint. Failures are not retried
-    /// within the session.
-    func load(for track: Track, loader: @escaping @Sendable (Int) async throws -> [String] = NeteaseAPI.artistAliases) async {
+    /// Loads aliases for a track. Kugou and Qishui expose no alias endpoint,
+    /// so the default loader returns none; callers may inject one (tests do).
+    /// Failures are not retried within the session.
+    func load(for track: Track, loader: @escaping @Sendable (Int) async throws -> [String] = { _ in [] }) async {
         guard track.platformSong == nil else { return }
         let tasks: [Task<Void, Never>] = track.artists.filter { $0.id > 0 }.map { artist in
             lock.lock(); defer { lock.unlock() }

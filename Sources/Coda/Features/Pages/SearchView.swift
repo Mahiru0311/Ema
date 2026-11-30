@@ -22,7 +22,7 @@ final class SearchViewModel: ObservableObject {
         }
     }
 
-    private func searchSupported(_ keyword: String, _ type: NeteaseAPI.SearchType, _ limit: Int, _ offset: Int) async throws -> NeteaseAPI.SearchResult {
+    private func searchSupported(_ keyword: String, _ type: SearchType, _ limit: Int, _ offset: Int) async throws -> SearchResult {
         let feature: MusicServiceFeature
         switch type { case .songs: feature = .searchSongs; case .artists: feature = .searchArtists; case .albums: feature = .searchAlbums; case .playlists: feature = .searchPlaylists }
         guard MusicProviderContext.shared.current.supports(feature) else {
@@ -57,7 +57,7 @@ final class SearchViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var loadedTabs: Set<Tab> = []
 
-    typealias Loader = (String, NeteaseAPI.SearchType, Int, Int) async throws -> NeteaseAPI.SearchResult
+    typealias Loader = (String, SearchType, Int, Int) async throws -> SearchResult
     @Published private(set) var isLoadingMoreSongs = false
     @Published private(set) var hasMoreSongs = false
     @Published private(set) var songPageError: String?
@@ -67,7 +67,7 @@ final class SearchViewModel: ObservableObject {
     @Published private var cardErrors: [Tab: String] = [:]
     private let search: Loader
 
-    init(query: String, search: @escaping Loader = { try await NeteaseAPI.search($0, type: $1, limit: $2, offset: $3) }) {
+    init(query: String, search: @escaping Loader = { try await PlatformMusicAPI.shared.search($0, type: $1, limit: $2, offset: $3) }) {
         self.query = query
         self.search = search
     }
@@ -129,7 +129,7 @@ final class SearchViewModel: ObservableObject {
                 songs = result.0.songs ?? []; artists = result.1.artists ?? []
                 albums = result.2.albums ?? []; playlists = result.3.playlists ?? []
             default:
-                let type: NeteaseAPI.SearchType
+                let type: SearchType
                 switch tab {
                 case .songs: type = .songs
                 case .artists: type = .artists
@@ -161,7 +161,7 @@ final class SearchViewModel: ObservableObject {
         }
     }
 
-    private func updateSongPage(_ result: NeteaseAPI.SearchResult, limit: Int) {
+    private func updateSongPage(_ result: SearchResult, limit: Int) {
         let count = result.songs?.count ?? 0
         songOffset = count
         hasMoreSongs = count == limit && (result.songCount.map { count < $0 } ?? true)
@@ -215,7 +215,7 @@ final class SearchViewModel: ObservableObject {
               let page = cardPages[kind], page.hasMore else { return }
         let request = generation
         let limit = activeTab == .all ? 10 : 50
-        let type: NeteaseAPI.SearchType = kind == .artists ? .artists : kind == .albums ? .albums : .playlists
+        let type: SearchType = kind == .artists ? .artists : kind == .albums ? .albums : .playlists
         loadingCards.insert(kind)
         cardErrors[kind] = nil
         defer { if generation == request { loadingCards.remove(kind) } }

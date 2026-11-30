@@ -195,12 +195,9 @@ extension Array where Element == Track {
 
 extension Track {
     var musicShareURL: URL? {
-        guard let song = platformSong else { return URL(string: "https://music.163.com/#/song?id=\(id)") }
+        guard let song = platformSong else { return nil }
         if song.source == .qishui, let id = song.qishui?.trackID { return URL(string: "https://music.douyin.com/qishui/share/track?track_id=\(id)") }
-        if song.source == .qq, let mid = song.qqMid { return URL(string: "https://y.qq.com/n/ryqq/songDetail/\(mid)") }
         if song.source == .kugou, let hash = song.kugouHash { return URL(string: "https://www.kugou.com/song/#hash=\(hash)") }
-        // Bodian serves Kuwo's catalog under the same music ids.
-        if song.source == .bodian, let id = song.bodian?.musicID { return URL(string: "https://www.kuwo.cn/play_detail/\(id)") }
         return nil
     }
 }
@@ -213,12 +210,10 @@ extension Track {
         return remotePlaybackURL(address)
     }
 
-    /// Only NetEase serves every audio host over both schemes. The other platforms
-    /// hand out (and probe) an exact address; upgrading its scheme can select a
-    /// different TLS endpoint with an invalid certificate.
+    /// Platforms hand out (and probe) an exact address; upgrading its scheme
+    /// can select a different TLS endpoint with an invalid certificate.
     func remotePlaybackURL(_ address: String) -> URL? {
-        let value = (platformSong?.source ?? .netease) != .netease ? address : address.replacingOccurrences(of: "http://", with: "https://")
-        guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
+        guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
         return url
     }
 }

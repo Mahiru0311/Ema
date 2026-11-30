@@ -24,71 +24,6 @@ import Testing
         #expect(lyrics.lines[1].time == 12)
     }
 
-    @Test func decodesQQPlayLyricInfoTranslationAndSkipsPlaceholders() throws {
-        let original = "[00:00.00]Title\n[00:01.54]夢ならば\n[00:02.88]どれほどよかったでしょう"
-        let translated = "[00:00.00]//\n[00:01.54]如果只是一场梦\n[00:02.88]那该有多好"
-        let response = try AlternativeLyricsAPI.qqLyricsResponse([
-            "crypt": 0, "lyric": Data(original.utf8).base64EncodedString(),
-            "trans": Data(translated.utf8).base64EncodedString()
-        ], base64Encoded: true)
-        let lyrics = LyricsParser.parse(response)
-        #expect(lyrics.lines.map(\.translation) == [nil, "如果只是一场梦", "那该有多好"])
-    }
-
-    @Test func decodesEncryptedQQWordTimingEvenWhenCryptFlagIsZero() throws {
-        // Synthetic QRC XML encrypted with QQ's modified DES; no song data.
-        let encrypted = "0C8D67DD3E549974B64ED2680459F13881AA15D10DB4CC8324B86311D0D741BD6AF5D8724F2B7571B2B2BF976BE395E454A23CCB367E464B21D3E3D96109C4A83E6466F98A1F73E1B6B981815534BDDC730599B49A3FACF542101A9E03D39F52BC5BC91DE2D9553D76B29D2964581A063A6C4249DCE21EBC0C13186BFEF3E82B5B64C3F85E586BD054CD1A15F71393630958584CB8CA0617A11B8B6B99215619"
-        let response = try AlternativeLyricsAPI.qqLyricsResponse([
-            "crypt": 0, "qrc": 1, "lyric": encrypted,
-            "trans": Data("[00:11.20]你好世界\n[00:13.20]再次见面".utf8).base64EncodedString()
-        ], base64Encoded: true, fallbackLRC: "[00:11.20]Hello world\n[00:13.20]Again")
-        let lyrics = LyricsParser.parse(response)
-        #expect(response.yrc != nil)
-        #expect(lyrics.lines.map(\.text) == ["Hello world", "Again"])
-        #expect(lyrics.lines[0].words?.map(\.start) == [10, 10.5])
-        #expect(lyrics.lines[0].words?.map(\.duration) == [0.5, 1.5])
-        #expect(lyrics.lines.map(\.translation) == ["你好世界", "再次见面"])
-    }
-
-    @Test func convertsQQWordTimingWithoutSeparateLineLyrics() throws {
-        let qrc = "[10000,2000]Hello (10000,500)world(10500,1500)"
-        let response = try AlternativeLyricsAPI.qqLyricsResponse([
-            "lyric": Data(qrc.utf8).base64EncodedString(),
-            "trans": Data("[00:10.00]你好世界".utf8).base64EncodedString()
-        ], base64Encoded: true)
-        let lyrics = LyricsParser.parse(response)
-        #expect(response.lrc?.lyric == "[00:10.000]Hello world")
-        #expect(lyrics.lines.first?.words?.count == 2)
-        #expect(lyrics.lines.first?.translation == "你好世界")
-    }
-
-    @Test func qqLegacyAndMissingTranslationKeepOriginal() throws {
-        let response = try AlternativeLyricsAPI.qqLyricsResponse([
-            "lyric": "[00:01.00]You &amp; I", "trans": "[00:01.00]你和我"
-        ], base64Encoded: false)
-        #expect(LyricsParser.parse(response).lines.first?.translation == "你和我")
-        #expect(LyricsParser.parse(response).lines.first?.text == "You & I")
-        for translation in ["", "not base64"] {
-            let response = try AlternativeLyricsAPI.qqLyricsResponse([
-                "lyric": Data("[00:01.00]Original".utf8).base64EncodedString(), "trans": translation
-            ], base64Encoded: true)
-            #expect(LyricsParser.parse(response).lines.first?.text == "Original")
-            #expect(LyricsParser.parse(response).lines.first?.translation == nil)
-        }
-        #expect(throws: (any Error).self) {
-            try AlternativeLyricsAPI.qqLyricsResponse(["crypt": 1, "lyric": "encrypted"], base64Encoded: true)
-        }
-    }
-
-    private func languageTag(_ rows: [Any]) throws -> String {
-        let content: [[String: Any]] = [
-            ["type": 0, "lyricContent": [["pronunciation"]]],
-            ["type": 1, "lyricContent": rows]
-        ]
-        let data = try JSONSerialization.data(withJSONObject: ["content": content])
-        return "[language:\(data.base64EncodedString())]"
-    }
-
     @Test func attachesKugouTranslationsToWordTimedLyrics() throws {
         let tag = try languageTag([["你好世界"], ["再次见面"]])
         let response = try AlternativeLyricsAPI.parseKRC(tag + "\n[10000,2000]<0,500,0>Hello <500,1500,0>world\n[12000,1000]<0,1000,0>See you")
@@ -136,30 +71,30 @@ import Testing
     }
 
     @Test func prefersWordTimingWhenRecordingMatches() throws {
-        let selection = LyricsMatching.best([try candidate(.netease), try candidate(.kugou, album: nil, wordTimed: true)], for: try track())
+        let selection = LyricsMatching.best([try candidate(.qishui), try candidate(.kugou, wordTimed: true)], for: try track())
         #expect(selection?.source == .kugou)
     }
 
     @Test func albumAndDurationAffectRanking() throws {
-        let albumWinner = LyricsMatching.best([try candidate(.qqMusic, album: "其他专辑"), try candidate(.lrclib)], for: try track())
+        let albumWinner = LyricsMatching.best([try candidate(.qishui, album: "其他专辑"), try candidate(.lrclib)], for: try track())
         #expect(albumWinner?.source == .lrclib)
-        let durationWinner = LyricsMatching.best([try candidate(.qqMusic, duration: 277), try candidate(.lrclib)], for: try track())
+        let durationWinner = LyricsMatching.best([try candidate(.qishui, duration: 277), try candidate(.lrclib)], for: try track())
         #expect(durationWinner?.source == .lrclib)
-        let wordMismatch = LyricsMatching.best([try candidate(.netease), try candidate(.kugou, album: nil, duration: 278, wordTimed: true)], for: try track())
-        #expect(wordMismatch?.source == .netease)
+        let wordMismatch = LyricsMatching.best([try candidate(.qishui), try candidate(.kugou, album: nil, duration: 278, wordTimed: true)], for: try track())
+        #expect(wordMismatch?.source == .qishui)
     }
 
     @Test func wordTimingCannotRescueWrongRecording() throws {
         let rejected = [try candidate(.kugou, title: "晴天 (Live)", wordTimed: true),
-                        try candidate(.qqMusic, artist: "周杰伦翻唱团", wordTimed: true),
+                        try candidate(.qishui, artist: "周杰伦翻唱团", wordTimed: true),
                         try candidate(.lrclib, duration: 116, wordTimed: true)]
         #expect(LyricsMatching.best(rejected, for: try track()) == nil)
     }
 
     @Test func missingAlbumDoesNotReceiveExactAlbumBonus() throws {
         let track = try track()
-        let missing = try #require(LyricsMatching.score(try candidate(.qqMusic, album: nil), for: track))
-        let exact = try #require(LyricsMatching.score(try candidate(.qqMusic), for: track))
+        let missing = try #require(LyricsMatching.score(try candidate(.qishui, album: nil), for: track))
+        let exact = try #require(LyricsMatching.score(try candidate(.qishui), for: track))
         #expect(exact > missing)
     }
 
@@ -185,17 +120,17 @@ import Testing
     }
 
     @Test func tieBreakDoesNotDependOnArrivalOrder() throws {
-        let a = try candidate(.qqMusic), b = try candidate(.lrclib), track = try track()
-        #expect(LyricsMatching.best([a, b], for: track)?.source == .qqMusic)
-        #expect(LyricsMatching.best([b, a], for: track)?.source == .qqMusic)
+        let a = try candidate(.qishui), b = try candidate(.lrclib), track = try track()
+        #expect(LyricsMatching.best([a, b], for: track)?.source == .qishui)
+        #expect(LyricsMatching.best([b, a], for: track)?.source == .qishui)
     }
 
     @Test func retainsOriginalInstrumentalDesignation() throws {
         let response = try AlternativeLyricsAPI.response(lrc: "[00:00.00]纯音乐，请欣赏")
-        // The Netease route requests the track's own id, so it is matched by id.
-        let original = LyricsCandidate(source: .netease, id: "1", title: "晴天", artists: ["周杰伦"],
+        // The Qishui route requests the track's own id, so it is matched by id.
+        let original = LyricsCandidate(source: .qishui, id: "1", title: "晴天", artists: ["周杰伦"],
             album: "叶惠美", duration: 269, response: response, matchedByID: true)
-        #expect(LyricsMatching.best([try candidate(.kugou, wordTimed: true), original], for: try track())?.source == .netease)
+        #expect(LyricsMatching.best([try candidate(.kugou, wordTimed: true), original], for: try track())?.source == .qishui)
     }
 
     @Test func failedAndSlowProvidersDoNotBlockSuccessfulMatch() async throws {
@@ -235,9 +170,9 @@ import Testing
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         #expect(LyricsSource.saved(for: 1, defaults: defaults) == .automatic)
-        LyricsSource.netease.save(for: 1, defaults: defaults)
+        LyricsSource.qishui.save(for: 1, defaults: defaults)
         LyricsSource.kugou.save(for: 2, defaults: defaults)
-        #expect(LyricsSource.saved(for: 1, defaults: defaults) == .netease)
+        #expect(LyricsSource.saved(for: 1, defaults: defaults) == .qishui)
         #expect(LyricsSource.saved(for: 2, defaults: defaults) == .kugou)
         LyricsSource.automatic.save(for: 1, defaults: defaults)
         #expect(LyricsSource.saved(for: 1, defaults: defaults) == .automatic)

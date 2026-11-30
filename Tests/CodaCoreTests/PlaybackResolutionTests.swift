@@ -19,7 +19,7 @@ private struct StubSource: UnblockSource {
 @Suite("Playback resolution")
 struct PlaybackResolutionTests {
     private static func query(_ title: String) -> UnblockQuery {
-        UnblockQuery(origin: .bodian, title: title, artists: ["歌手"], album: "", durationMS: 200_000)
+        UnblockQuery(origin: .qishui, title: title, artists: ["歌手"], album: "", durationMS: 200_000)
     }
     private static func stream(_ host: String) -> UnblockStream {
         UnblockStream(url: URL(string: "https://\(host)/a.mp3")!, quality: .exhigh)
@@ -28,7 +28,7 @@ struct PlaybackResolutionTests {
     @Test func preferredSourceWinsEvenWhenSlower() async {
         let (winner, _) = await UnblockResolver.race([
             StubSource(id: .custom, delay: 0.2) { Self.stream("custom") },
-            StubSource(id: .netease) { Self.stream("netease") },
+            StubSource(id: .kugou) { Self.stream("kugou") },
         ], query: Self.query("优先"), quality: .exhigh)
         #expect(winner?.id == .custom)
     }
@@ -37,9 +37,9 @@ struct PlaybackResolutionTests {
         let started = Date()
         let (winner, _) = await UnblockResolver.race([
             StubSource(id: .custom, delay: 60) { Self.stream("custom") },
-            StubSource(id: .netease) { Self.stream("netease") },
+            StubSource(id: .kugou) { Self.stream("kugou") },
         ], query: Self.query("停滞"), quality: .exhigh, preferenceWindow: 0.3)
-        #expect(winner?.id == .netease)
+        #expect(winner?.id == .kugou)
         #expect(Date().timeIntervalSince(started) < 25)
     }
 
@@ -47,17 +47,17 @@ struct PlaybackResolutionTests {
         let query = Self.query("原因-\(UUID().uuidString)")
         let sources = [
             StubSource(id: .custom) { throw UnblockMiss.noStream("脚本错误") },
-            StubSource(id: .netease) { nil },
-            StubSource(id: .qq) { throw URLError(.timedOut) },
+            StubSource(id: .kugou) { nil },
+            StubSource(id: .qishui) { throw URLError(.timedOut) },
         ]
         let (winner, failures) = await UnblockResolver.race(sources, query: query, quality: .exhigh)
         #expect(winner == nil)
-        #expect(failures.map(\.source) == [.custom, .netease, .qq])
+        #expect(failures.map(\.source) == [.custom, .kugou, .qishui])
         #expect(failures[0].reason == "脚本错误")
         #expect(failures[2].reason == PlaybackFailure.describe(URLError(.timedOut)))
-        #expect(await UnblockFailureMemory.shared.reason(.netease, query) != nil)
+        #expect(await UnblockFailureMemory.shared.reason(.kugou, query) != nil)
         #expect(await UnblockFailureMemory.shared.reason(.custom, query) == nil)
-        #expect(await UnblockFailureMemory.shared.reason(.qq, query) == nil)
+        #expect(await UnblockFailureMemory.shared.reason(.qishui, query) == nil)
     }
 
     @Test func theDeadlineHoldsForWorkThatIgnoresCancellation() async {
@@ -74,15 +74,15 @@ struct PlaybackResolutionTests {
     }
 
     @Test func theMessageNamesEverySourceOnce() throws {
-        let failure = PlaybackFailure(platform: "QQ音乐", official: "登录已失效", sources: [
-            .init(source: .netease, reason: "没有找到同一首歌"),
+        let failure = PlaybackFailure(platform: "酷狗音乐", official: "登录已失效", sources: [
+            .init(source: .qishui, reason: "没有找到同一首歌"),
             .init(source: .custom, reason: "「甲」请求超时"),
             .init(source: .kugou, reason: "没有找到同一首歌"),
         ])
         #expect(failure.lines == [
-            "QQ音乐：登录已失效",
+            "酷狗音乐：登录已失效",
             "\(AudioSourceID.custom.displayName)：「甲」请求超时",
-            "\(AudioSourceID.netease.displayName)、\(AudioSourceID.kugou.displayName)：没有找到同一首歌",
+            "\(AudioSourceID.qishui.displayName)、\(AudioSourceID.kugou.displayName)：没有找到同一首歌",
         ])
     }
 

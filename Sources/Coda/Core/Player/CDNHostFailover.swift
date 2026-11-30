@@ -1,25 +1,23 @@
 import Foundation
 import os
 
-/// NetEase serves every signed audio path from a pair of CDN hosts,
-/// `mN.music.126.net` and `mNc.music.126.net`. The signature lives in the
-/// path and is not bound to the host, so a URL whose host cannot be reached
-/// can be retried on its twin. The official client switches between the two
-/// the same way (`^(m|s|v|sv|p|d)(\d+)(c)?.music.126.net$`).
-///
-/// Why it matters: a resolver can fail one host of the pair and not the
-/// other. Some resolvers time out on `166cdn.com`, which `m801` CNAMEs
-/// through, while `m801c` goes through `163jiasu.com` and resolves fine. So
-/// without the swap every song NetEase happens to place on `m801` fails on
-/// such a network after a ten-second DNS stall.
+/// Twin-host failover for NetEase's `*.music.126.net` CDN pair
+/// (`mN` <-> `mNc`): the signature lives in the path and is not bound to
+/// the host, so a URL whose host cannot be reached can be retried on its
+/// twin. Kept from upstream Coda under a generic name: Ema's providers
+/// (Kugou, Qishui) serve no such twin hosts, so for their URLs every
+/// function here is a no-op (`preferred(for:)` returns the URL unchanged,
+/// `failover(from:after:)` returns nil). It stays because the audio
+/// engine's request paths all report here; Phase 1 may generalise it to
+/// other CDNs or remove the call sites.
 ///
 /// Every audio request path reports here: ``failover(from:after:)`` when a
 /// request failed before any response, ``markReachable(_:)`` when a host
 /// answered. ``preferred(for:now:)`` then steers new requests.
-enum NeteaseCDNHost {
+enum CDNHostFailover {
 
     private static let suffix = ".music.126.net"
-    private static let log = Logger(subsystem: "wow.caicai.coda", category: "audio-source")
+    private static let log = Logger(subsystem: "com.ema.music", category: "audio-source")
 
     /// How long a host that failed to connect is skipped in favour of its
     /// twin. Short enough that moving to a network where it works again

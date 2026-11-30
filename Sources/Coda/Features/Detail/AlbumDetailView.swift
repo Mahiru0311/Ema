@@ -73,7 +73,7 @@ struct AlbumDetailView: View {
     private var otherAlbumLoading: HorizontalPageLoading {
         otherAlbumPages.loading { limit, offset in
             guard let id = otherAlbumArtistID else { return .init(items: [], hasMore: false) }
-            let result = try await NeteaseAPI.artistAlbums(id: id, limit: limit, offset: offset)
+            let result = try await PlatformMusicAPI.shared.artistAlbums(id: id, limit: limit, offset: offset)
             return .init(items: result.hotAlbums, hasMore: result.more ?? (result.hotAlbums.count == limit))
         }
     }
@@ -147,23 +147,18 @@ struct AlbumDetailView: View {
             refreshGate.finish(ticket, success: success)
         }
         do {
-            let response = try await NeteaseAPI.album(id: albumID)
+            let response = try await PlatformMusicAPI.shared.album(id: albumID)
             guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
             album = response.album
             tracks = response.songs
-            if account.provider != .qq { isLoading = false }
-            if account.provider == .qq { isSubscribed = account.likedAlbums.contains { $0.id == albumID } }
             if account.provider == .qishui, account.isLoggedIn {
                 await account.refreshSublists(force: force)
                 guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
                 isSubscribed = account.likedAlbums.contains { $0.id == albumID }
-            } else if account.provider.supports(.collectionAlbums), account.isLoggedIn, let dynamic = try? await NeteaseAPI.albumDynamic(id: albumID) {
-                guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
-                isSubscribed = dynamic.isSub ?? false
             }
             isLoading = false
             if let artistID = response.album.artist?.id,
-               let albums = try? await NeteaseAPI.artistAlbums(id: artistID, limit: 12) {
+               let albums = try? await PlatformMusicAPI.shared.artistAlbums(id: artistID, limit: 12) {
                 guard refreshGate.accepts(ticket), binding == MusicProviderContext.shared.authenticationKey else { return }
                 otherAlbumArtistID = artistID
                 otherAlbumPages.replace(albums.hotAlbums, hasMore: albums.more ?? (albums.hotAlbums.count == 12))
@@ -246,11 +241,14 @@ struct AlbumDetailView: View {
         Task {
             defer { isSubscribing = false }
             do {
-                try await NeteaseAPI.subscribeAlbum(id: albumID, subscribe: target)
+                switch account.provider {
+                case .qishui: try await PlatformMusicAPI.shared.setQishuiCollection(.album, id: albumID, saved: target)
+                case .kugou: throw MusicProviderError.unsupported
+                }
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 isSubscribed = target
                 ToastCenter.shared.show(isSubscribed ? String(localized: "已收藏专辑") : String(localized: "已取消收藏"))
-                if account.provider == .qishui || account.provider == .qq { await account.refreshSublists() }
+                if account.provider == .qishui { await account.refreshSublists() }
             } catch {
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 ToastCenter.shared.show(error.localizedDescription)

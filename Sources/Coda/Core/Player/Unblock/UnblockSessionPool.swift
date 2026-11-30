@@ -8,8 +8,6 @@ import Foundation
 final class UnblockSessionPool {
     static let shared = UnblockSessionPool()
 
-    private var netease: (credentials: [String: String]?, client: NeteaseClient)?
-    private var qq: (credentials: [String: String]?, api: QQMusicAPI)?
     private var kugou: (credentials: [String: String]?, api: KugouMusicAPI)?
     private var qishui: (credentials: [String: String], api: QishuiMusicAPI)?
 
@@ -22,26 +20,6 @@ final class UnblockSessionPool {
 
     func hasAccount(_ provider: MusicProvider) -> Bool {
         credentials(for: provider) != nil
-    }
-
-    func neteaseClient() -> NeteaseClient {
-        let credentials = credentials(for: .netease)
-        if let netease, netease.credentials == credentials { return netease.client }
-        let client = NeteaseClient(configuration: .ephemeral, persistsCookies: false)
-        if let credentials { _ = client.setCookies(credentials) }
-        netease = (credentials, client)
-        return client
-    }
-
-    func qqAPI() -> QQMusicAPI {
-        let credentials = credentials(for: .qq)
-        if let qq, qq.credentials == credentials { return qq.api }
-        // Never nil: a nil authentication would fall back to the shared login.
-        let auth = QQMusicAuth(persistsSession: false)
-        if let credentials { auth.importCookies(credentials, nickname: nil) }
-        let api = QQMusicAPI(authentication: auth)
-        qq = (credentials, api)
-        return api
     }
 
     func kugouAPI() -> KugouMusicAPI {

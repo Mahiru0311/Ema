@@ -33,7 +33,7 @@ struct HomeBrowseView: View {
                                 CoverCardBody(coverURL: album.picUrl?.resizedImageURL(384),
                                               title: album.name, subtitle: album.artistName) {
                                     Task {
-                                        if let detail = try? await NeteaseAPI.album(id: album.id) {
+                                        if let detail = try? await PlatformMusicAPI.shared.album(id: album.id) {
                                             player.play(tracks: detail.songs, source: .album(album.id),
                                                         context: .album(id: album.id, name: album.name))
                                         }
@@ -91,14 +91,14 @@ struct HomeBrowseView: View {
         do {
             switch kind {
             case .albums:
-                let page = try await NeteaseAPI.newAlbums(limit: 60, offset: albumOffset)
+                let page = try await PlatformMusicAPI.shared.kugouNewAlbums(limit: 60, offset: albumOffset)
                 try Task.checkCancellation()
                 let existing = Set(albums.map(\.id))
                 albums += page.filter { !existing.contains($0.id) }
                 albumOffset += page.count
                 hasMore = page.count == 60
             case .artists:
-                let result = try await NeteaseAPI.topArtists()
+                let result = try await PlatformMusicAPI.shared.kugouSingers(limit: 30)
                 try Task.checkCancellation()
                 artists = result
                 hasMore = false

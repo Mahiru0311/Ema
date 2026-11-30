@@ -22,16 +22,22 @@ final class PlaylistContent: ObservableObject {
     private var recommendationReplacements: [Int: Track] = [:]
     private var removedTrackIDs: Set<Int> = []
     private var loadGeneration = 0
-    private let detailLoader: (Int) async throws -> NeteaseAPI.PlaylistDetailResponse
-    private let tracksLoader: ([Int]) async throws -> NeteaseAPI.SongDetailResponse
+    private let detailLoader: (Int) async throws -> PlaylistDetailResponse
+    private let tracksLoader: ([Int]) async throws -> SongDetailResponse
     private let snapshots: PlaylistSnapshotStore?
     private let accountScope: @MainActor () -> String?
 
     init(playlistID: Int,
          snapshots: PlaylistSnapshotStore? = .shared,
          accountScope: @escaping @MainActor () -> String? = { AccountStore.shared.offlineScope },
-         detailLoader: @escaping (Int) async throws -> NeteaseAPI.PlaylistDetailResponse = { try await NeteaseAPI.playlistDetail(id: $0) },
-         tracksLoader: @escaping ([Int]) async throws -> NeteaseAPI.SongDetailResponse = { try await NeteaseAPI.songDetails(ids: $0) }) {
+         detailLoader: @escaping (Int) async throws -> PlaylistDetailResponse = { try await PlatformMusicAPI.shared.playlistDetail(id: $0) },
+         tracksLoader: @escaping ([Int]) async throws -> SongDetailResponse = { ids in
+             var songs: [Track] = []
+             for id in ids {
+                 songs.append(contentsOf: try PlatformMusicAPI.shared.tracks([PlatformMusicAPI.shared.song(id)]))
+             }
+             return SongDetailResponse(songs: songs, privileges: nil)
+         }) {
         self.playlistID = playlistID
         self.detailLoader = detailLoader
         self.tracksLoader = tracksLoader
