@@ -156,7 +156,7 @@ struct KugouCloudLibraryTests {
             let invalid = valid.merging(mutation) { _, new in new }
             #expect(throws: (any Error).self) { try KugouMusicAPI.downloadResource(json: invalid, track: track, accountScope: "kugou:12345") }
         }
-        #expect(throws: OfflineAudioError.invalidResource) { try KugouMusicAPI.downloadResource(json: valid, track: track, accountScope: "kugou:other") }
+        #expect(throws: OfflineAudioError.invalidResource) { try KugouMusicAPI.downloadResource(json: valid, track: track, accountScope: "other:12345") }
     }
 
     @Test func kugouDownloadsCanBeAcquiredOfflineOnlyByTheirAccount() async throws {

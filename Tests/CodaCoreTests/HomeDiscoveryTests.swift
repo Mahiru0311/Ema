@@ -28,19 +28,26 @@ struct HomeDiscoveryTests {
                                        availableSlots: { [.playlists, .trending, .regional] })
         let now = Date()
         await model.load(loggedIn: false, now: now)
-        #expect(Set(calls) == Set([0, 7, 96, 8, 16]))
-        #expect(model.failedSlots.isEmpty)
+        // The regional slot has no fallback source anymore (its NetEase area
+        // fetch went away with the platform strip), so only the trending
+        // fallback calls fetchSongs, and the regional slot stays failed.
+        #expect(Set(calls) == Set([0]))
+        #expect(model.failedSlots == [.regional])
+        if case .songs(let tracks) = model.contents[.trending] { #expect(tracks.map(\.id) == [8]) }
+        else { Issue.record("Trending fallback lost") }
         let count = calls.count
+        // A failed slot forces a fresh attempt on the next load.
         await model.load(loggedIn: false, now: now.addingTimeInterval(30))
-        #expect(calls.count == count)
+        #expect(calls.count == count + 1)
+        #expect(model.failedSlots == [.regional])
         fail = true
         await model.load(loggedIn: false, force: true)
         #expect(model.failedSlots == Set([.trending, .regional]))
-        if case .songs(let tracks) = model.contents[.regional] { #expect(tracks.map(\.id) == [8]) }
+        if case .songs(let tracks) = model.contents[.trending] { #expect(tracks.map(\.id) == [8]) }
         else { Issue.record("Refresh failure erased previous songs") }
         fail = false
         await model.load(loggedIn: false)
-        #expect(model.failedSlots.isEmpty)
+        #expect(model.failedSlots == [.regional])
     }
 
     @Test func serverShelvesAppearBeforeSlowFallbackFinishes() async throws {
@@ -61,33 +68,6 @@ struct HomeDiscoveryTests {
         pending?.resume(returning: [])
         await loading.value
         #expect(!model.isLoading)
-    }
-
-    @Test func regionalModuleWaitsForEveryRegion() async throws {
-        var pending: CheckedContinuation<[Track], Error>?
-        var completed = Set<Int>()
-        let song = try track(21)
-        let model = HomeDiscoveryModel(
-            fetchHome: { _ in [.playlists: .playlists([]), .trending: .songs([song])] },
-            fetchPlaylists: { _ in [] },
-            fetchSongs: { area in
-                if area == 16 {
-                    return try await withCheckedThrowingContinuation { pending = $0 }
-                }
-                completed.insert(area)
-                return [song]
-            }, availableSlots: { [.playlists, .trending, .regional] })
-        let loading = Task { await model.load(loggedIn: false) }
-        while pending == nil || completed.count < 3 { await Task.yield() }
-        #expect(model.loadingSlots == [.regional])
-        #expect(model.contents[.regional] == nil)
-        #expect(model.contents[.trending] != nil)
-        pending?.resume(returning: [song])
-        await loading.value
-        #expect(model.loadingSlots.isEmpty)
-        if case .songs(let tracks) = model.contents[.regional] {
-            #expect(tracks.map(\.id) == [21])
-        } else { Issue.record("Expected a complete regional module") }
     }
 
     @Test func forcedRefreshRejectsLateEarlierResponse() async throws {

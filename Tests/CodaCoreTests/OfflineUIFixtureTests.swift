@@ -12,7 +12,7 @@ struct OfflineUIFixtureTests {
         let profile = try JSONDecoder().decode(UserProfile.self, from: Data("{\"userId\":12345,\"nickname\":\"离线体验测试\",\"vipType\":11}".utf8))
         try AccountSnapshotStorage(url: root.appendingPathComponent("account-snapshot.json")).save(
             .init(authenticationFingerprint: "synthetic-offline-ui-session", profile: profile,
-                  likedTrackIDs: [1], playlists: [], savedAt: Date()))
+                  likedTrackIDs: [-1], playlists: [], savedAt: Date()))
         let scope = "kugou:12345"
         let store = OfflineStore(directory: root.appendingPathComponent("Offline"), minimumFreeBytes: 0)
         let metadata = OfflineMetadataStore(directory: root.appendingPathComponent("Offline/metadata"))
@@ -21,7 +21,7 @@ struct OfflineUIFixtureTests {
             {"id":\(id),"name":"\(name)","dt":3000,"ar":[{"id":1,"name":"Coda 测试音频"}],"al":{"id":1,"name":"测试歌单","picUrl":"https://example.test/cover.png"}}
             """.utf8))
         }
-        let tracks = try [track(1, "可离线播放的歌曲"), track(2, "等待继续下载的歌曲"), track(3, "需要重试的歌曲")]
+        let tracks = try [track(-1, "可离线播放的歌曲"), track(-2, "等待继续下载的歌曲"), track(-3, "需要重试的歌曲")]
         var catalog = DownloadCatalog()
         catalog.revision = 1
         for (index, track) in tracks.enumerated() {

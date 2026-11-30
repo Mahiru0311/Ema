@@ -67,31 +67,31 @@ struct OfflineStoreTests {
             await #expect(throws: CancellationError.self) { try await validation.value }
         }
         #expect(try await store.record(id: id) == nil)
-        #expect(try await store.acquire(accountScope: "test-account", trackID: 1, preferredQuality: "exhigh") == nil)
+        #expect(try await store.acquire(accountScope: "kugou:test-account", trackID: -1, preferredQuality: "exhigh") == nil)
     }
 
     @Test func preferredQualityCanExcludeLowerQuality() async throws {
         let low = try OfflineAudioFixture(), store = low.store()
         defer { try? FileManager.default.removeItem(at: store.directory) }
         try await store.importFixture(low.data, descriptor: low.descriptor)
-        #expect(try await store.acquire(accountScope: "test-account", trackID: 1,
+        #expect(try await store.acquire(accountScope: "kugou:test-account", trackID: -1,
                                        preferredQuality: "lossless", allowLowerQuality: false) == nil)
-        let offline = try #require(try await store.acquire(accountScope: "test-account", trackID: 1, preferredQuality: "lossless"))
+        let offline = try #require(try await store.acquire(accountScope: "kugou:test-account", trackID: -1, preferredQuality: "lossless"))
         #expect(offline.descriptor.identity.quality == "exhigh")
         #expect(try Data(contentsOf: offline.url) == low.data)
         try await store.release(offline)
 
         let high = try OfflineAudioFixture(.flac)
-        let descriptor = OfflineAudioDescriptor(identity: .init(accountScope: "test-account", trackID: 1, source: "kugou", quality: "lossless",
+        let descriptor = OfflineAudioDescriptor(identity: .init(accountScope: "kugou:test-account", trackID: -1, source: "kugou", quality: "lossless",
                                                                format: .flac, contentMD5: high.descriptor.identity.contentMD5),
                                                 byteCount: high.descriptor.byteCount, duration: 3)
         try await store.importFixture(high.data, descriptor: descriptor)
-        let preferred = try #require(try await store.acquire(accountScope: "test-account", trackID: 1,
+        let preferred = try #require(try await store.acquire(accountScope: "kugou:test-account", trackID: -1,
                                                             preferredQuality: "lossless", allowLowerQuality: false))
         #expect(preferred.descriptor.identity.quality == "lossless")
         try await store.release(preferred)
         try await store.remove(id: low.descriptor.identity.id)
-        let better = try #require(try await store.acquire(accountScope: "test-account", trackID: 1,
+        let better = try #require(try await store.acquire(accountScope: "kugou:test-account", trackID: -1,
                                                          preferredQuality: "exhigh", allowLowerQuality: false))
         #expect(better.descriptor.identity.quality == "lossless")
         try await store.release(better)
@@ -103,10 +103,10 @@ struct OfflineStoreTests {
         defer { try? FileManager.default.removeItem(at: store.directory) }
         try await store.importFixture(fixture.data, descriptor: fixture.descriptor)
         let reopened = OfflineStore(directory: store.directory, minimumFreeBytes: 0)
-        let lease = try #require(try await reopened.acquire(accountScope: "test-account", trackID: 1, preferredQuality: "exhigh"))
+        let lease = try #require(try await reopened.acquire(accountScope: "kugou:test-account", trackID: -1, preferredQuality: "exhigh"))
         #expect(try Data(contentsOf: lease.url) == fixture.data)
         #expect(try lease.url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
-        #expect(try await reopened.acquire(accountScope: "another-account", trackID: 1, preferredQuality: "exhigh") == nil)
+        #expect(try await reopened.acquire(accountScope: "another-account", trackID: -1, preferredQuality: "exhigh") == nil)
         try await reopened.release(lease)
     }
 
@@ -145,11 +145,11 @@ struct OfflineStoreTests {
         try await store.removeRetention(id: id, owner: "playlist:1")
         #expect(try await store.record(id: id)?.retainedBy == ["playlist:2"])
         await #expect(throws: OfflineAudioError.retained) { try await store.remove(id: id) }
-        let lease = try #require(try await store.acquire(accountScope: "test-account", trackID: 1, preferredQuality: "exhigh"))
+        let lease = try #require(try await store.acquire(accountScope: "kugou:test-account", trackID: -1, preferredQuality: "exhigh"))
         // The last owner leaving deletes the file, but not under a playing song.
         try await store.removeRetention(id: id, owner: "playlist:2")
         #expect(FileManager.default.fileExists(atPath: lease.url.path))
-        #expect(try await store.acquire(accountScope: "test-account", trackID: 1, preferredQuality: "exhigh") == nil)
+        #expect(try await store.acquire(accountScope: "kugou:test-account", trackID: -1, preferredQuality: "exhigh") == nil)
         try await store.release(lease)
         #expect(!FileManager.default.fileExists(atPath: lease.url.path))
         #expect(try await store.record(id: id) == nil)
@@ -182,7 +182,7 @@ struct OfflineStoreTests {
         record.state = .verifying
         try db.save(record)
         let reopened = OfflineStore(directory: store.directory, minimumFreeBytes: 0)
-        let lease = try #require(try await reopened.acquire(accountScope: "test-account", trackID: 1, preferredQuality: "exhigh"))
+        let lease = try #require(try await reopened.acquire(accountScope: "kugou:test-account", trackID: -1, preferredQuality: "exhigh"))
         #expect(try Data(contentsOf: lease.url) == fixture.data)
         try await reopened.release(lease)
     }
@@ -193,13 +193,13 @@ struct OfflineStoreTests {
         defer { try? FileManager.default.removeItem(at: store.directory) }
         try await store.importFixture(fixture.data, descriptor: fixture.descriptor)
         try await store.retain(id: id, owner: "manual")
-        let lease = try #require(try await store.acquire(accountScope: "test-account", trackID: 1, preferredQuality: "exhigh"))
+        let lease = try #require(try await store.acquire(accountScope: "kugou:test-account", trackID: -1, preferredQuality: "exhigh"))
         try await store.release(lease)
         var corrupt = fixture.data
         corrupt[100] ^= 0xff
         try corrupt.write(to: lease.url)
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: lease.url.path)
-        #expect(try await store.acquire(accountScope: "test-account", trackID: 1, preferredQuality: "exhigh") == nil)
+        #expect(try await store.acquire(accountScope: "kugou:test-account", trackID: -1, preferredQuality: "exhigh") == nil)
         let missing = try #require(try await store.record(id: id))
         #expect(missing.state == .missing)
         #expect(missing.retainedBy == ["manual"])
@@ -221,7 +221,7 @@ struct OfflineStoreTests {
             .appendingPathComponent("staging/\(String(repeating: "a", count: 64)).mp3")
         try Data([1, 2, 3]).write(to: orphan)
         let reopened = OfflineStore(directory: store.directory, minimumFreeBytes: 0)
-        let lease = try #require(try await reopened.acquire(accountScope: "test-account", trackID: 1, preferredQuality: "exhigh"))
+        let lease = try #require(try await reopened.acquire(accountScope: "kugou:test-account", trackID: -1, preferredQuality: "exhigh"))
         #expect(!FileManager.default.fileExists(atPath: orphan.path))
         try await reopened.release(lease)
     }
@@ -230,15 +230,15 @@ struct OfflineStoreTests {
         let store = try OfflineAudioFixture().store()
         defer { try? FileManager.default.removeItem(at: store.directory) }
         func descriptor(_ trackID: Int, _ fixture: OfflineAudioFixture) -> OfflineAudioDescriptor {
-            .init(identity: .init(accountScope: "test-account", trackID: trackID, source: "kugou", quality: "exhigh",
+            .init(identity: .init(accountScope: "kugou:test-account", trackID: trackID, source: "kugou", quality: "exhigh",
                                   format: fixture.descriptor.identity.format, contentMD5: fixture.descriptor.identity.contentMD5),
                   byteCount: fixture.descriptor.byteCount, duration: 3)
         }
         let fixture = try OfflineAudioFixture()
-        let unowned = descriptor(1, fixture), owned = descriptor(2, fixture), playing = descriptor(3, fixture)
+        let unowned = descriptor(-1, fixture), owned = descriptor(-2, fixture), playing = descriptor(-3, fixture)
         for entry in [unowned, owned, playing] { try await store.importFixture(fixture.data, descriptor: entry) }
         try await store.retain(id: owned.identity.id, owner: "download:2")
-        let lease = try #require(try await store.acquire(accountScope: "test-account", trackID: 3, preferredQuality: "exhigh"))
+        let lease = try #require(try await store.acquire(accountScope: "kugou:test-account", trackID: -3, preferredQuality: "exhigh"))
         try await store.removeUnretained()
         #expect(try await store.record(id: unowned.identity.id) == nil)
         #expect(try await store.record(id: owned.identity.id)?.state == .complete)
@@ -258,7 +258,7 @@ struct OfflineStoreTests {
         var cached = OfflineAudioRecord(descriptor: fixture.descriptor)
         cached.state = .partial
         try db.save(cached)
-        let ownedDescriptor = OfflineAudioDescriptor(identity: .init(accountScope: "test-account", trackID: 2, source: "kugou",
+        let ownedDescriptor = OfflineAudioDescriptor(identity: .init(accountScope: "kugou:test-account", trackID: -2, source: "kugou",
             quality: "exhigh", format: .mp3, contentMD5: fixture.descriptor.identity.contentMD5), byteCount: fixture.descriptor.byteCount, duration: 3)
         var owned = OfflineAudioRecord(descriptor: ownedDescriptor)
         owned.state = .partial

@@ -159,7 +159,7 @@ import Testing
 
     @MainActor @Test func scheduledTransitionAndPauseUseTheSameProjectedClock() async throws {
         let parsed = ParsedLyrics(lines: [LyricLine(id: 0, time: 0.03, text: "第一句"),
-                                          LyricLine(id: 1, time: 0.3, text: "第二句")])
+                                          LyricLine(id: 1, time: 2.0, text: "第二句")])
         let cursor = LyricsCursor()
         cursor.synchronize(lyrics: parsed, at: 0, playing: true)
         try await Task.sleep(for: .milliseconds(100))

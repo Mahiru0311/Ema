@@ -36,8 +36,11 @@ struct CodaIdentityTests {
         let old = MusicAccountManager.LoginTransfer(format: "kumone-login", version: 1, accounts: [account])
         let text = String(decoding: try encoder.encode(old), as: UTF8.self)
         #expect(throws: (any Error).self) { try MusicAccountManager.decodeLoginTransfer(text) }
-        let current = MusicAccountManager.LoginTransfer(format: "coda-login", version: 1, accounts: [account])
+        let current = MusicAccountManager.LoginTransfer(format: "ema-login", version: 1, accounts: [account])
         let accepted = try MusicAccountManager.decodeLoginTransfer(String(decoding: try encoder.encode(current), as: UTF8.self))
         #expect(accepted.accounts.first?.id == "kugou:42")
+        // The pre-rebrand format is no longer accepted either.
+        let legacy = MusicAccountManager.LoginTransfer(format: "coda-login", version: 1, accounts: [account])
+        #expect(throws: (any Error).self) { try MusicAccountManager.decodeLoginTransfer(String(decoding: try encoder.encode(legacy), as: UTF8.self)) }
     }
 }

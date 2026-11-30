@@ -97,7 +97,7 @@ struct CustomSourceTests {
         /** @name 失效音源 */
         const { EVENT_NAMES, on, send } = globalThis.lx
         on(EVENT_NAMES.request, () => Promise.reject(new Error('卡密已过期')))
-        send(EVENT_NAMES.inited, { sources: { wy: { type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k'] } } })
+        send(EVENT_NAMES.inited, { sources: { kg: { type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k'] } } })
         """
         let store = CustomSourceStore(fileURL: file)
         try await store.importScript(Data(script.utf8), fileName: "x.js")
@@ -117,7 +117,7 @@ struct CustomSourceTests {
         /** @name 失效音源 */
         const { EVENT_NAMES, on, send } = globalThis.lx
         on(EVENT_NAMES.request, () => Promise.reject(new Error('卡密已过期')))
-        send(EVENT_NAMES.inited, { sources: { wy: { type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } } })
+        send(EVENT_NAMES.inited, { sources: { kg: { type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } } })
         """
         let store = CustomSourceStore(fileURL: file)
         let source = try await store.importScript(Data(script.utf8), fileName: "x.js")
@@ -142,7 +142,7 @@ struct CustomSourceTests {
         /** @name 无响应音源 */
         const { EVENT_NAMES, on, send } = globalThis.lx
         on(EVENT_NAMES.request, () => new Promise(() => {}))
-        send(EVENT_NAMES.inited, { sources: { wy: { type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } } })
+        send(EVENT_NAMES.inited, { sources: { kg: { type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } } })
         """
         let store = CustomSourceStore(fileURL: file)
         let source = try await store.importScript(Data(script.utf8), fileName: "x.js")

@@ -6,6 +6,16 @@ import SwiftUI
 import Testing
 @testable import CodaCore
 
+// The Intel CI VM's virtual GPU compiles the shader but its render pass
+// returns all-zero pixels, so pixel readback cannot verify anything there.
+// The two pixel-readback tests below still run on arm64 (real devices and
+// Apple Silicon runners); the rest of the suite is unaffected.
+#if arch(x86_64)
+private let fluidBackgroundPixelReadbackUnavailable = true
+#else
+private let fluidBackgroundPixelReadbackUnavailable = false
+#endif
+
 @MainActor
 @Suite struct FluidBackgroundTests {
     @Test func decorativeNativeBackgroundNeverCapturesInput() {
@@ -226,7 +236,8 @@ import Testing
         }
     }
 
-    @Test func blurredTextureKeepsPrecisionAndOutputDitherIsStable() async throws {
+    @Test(.disabled(if: fluidBackgroundPixelReadbackUnavailable, "Metal pixel readback returns all-zero pixels on the Intel CI VM"))
+    func blurredTextureKeepsPrecisionAndOutputDitherIsStable() async throws {
         let renderer = await ArtworkFlowRenderer.prepared()
         let device = try #require(renderer.device)
         let context = try #require(CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8,
@@ -265,7 +276,8 @@ import Testing
         #expect(stride(from: 3, to: first.count, by: 4).allSatisfy { first[$0] == 255 })
     }
 
-    @Test func realShaderPreservesArtworkFlowsMovesBandSpotsGentlyAndDarkens() async throws {
+    @Test(.disabled(if: fluidBackgroundPixelReadbackUnavailable, "Metal pixel readback returns all-zero pixels on the Intel CI VM"))
+    func realShaderPreservesArtworkFlowsMovesBandSpotsGentlyAndDarkens() async throws {
         let renderer = await ArtworkFlowRenderer.prepared()
         #expect(!renderer.preparedOnMainThread)
         #expect(renderer.isAvailable)

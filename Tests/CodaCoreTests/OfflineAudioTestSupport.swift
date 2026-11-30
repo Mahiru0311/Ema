@@ -7,11 +7,11 @@ struct OfflineAudioFixture {
     let data: Data
     let descriptor: OfflineAudioDescriptor
 
-    init(_ format: OfflineAudioFormat = .mp3, scope: String = "test-account") throws {
+    init(_ format: OfflineAudioFormat = .mp3, scope: String = "kugou:test-account") throws {
         let url = Bundle.module.url(forResource: "offline", withExtension: format.rawValue, subdirectory: "Fixtures")!
         data = try Data(contentsOf: url)
         let md5 = Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        descriptor = OfflineAudioDescriptor(identity: .init(accountScope: scope, trackID: 1, source: "kugou",
+        descriptor = OfflineAudioDescriptor(identity: .init(accountScope: scope, trackID: -1, source: "kugou",
                                                             quality: "exhigh", format: format, contentMD5: md5),
                                              byteCount: Int64(data.count), duration: 3)
     }
