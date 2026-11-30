@@ -23,7 +23,7 @@ extension EnvironmentValues {
 /// Keep SwiftUI and native surfaces at their final layout throughout presentation.
 /// Only an AppKit-owned ancestor layer moves; native frames never need to catch up.
 /// macOS has no SwiftUI zoom transition, so the player grows out of the player
-/// bar and shrinks back into it here, matching iOS (see CoverZoomMotion).
+/// bar and shrinks back into it here, matching the iOS zoom transition.
 struct DesktopNowPlayingPresentation<Content: View>: NSViewRepresentable {
     @Binding var isPresented: Bool
     var onDismissed: () -> Void

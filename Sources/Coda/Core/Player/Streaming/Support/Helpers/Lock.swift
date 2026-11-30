@@ -27,11 +27,8 @@ final class UnfairLock: Lock {
     var unfairLock: Lock
 
     init() {
-        if #available(iOS 16.0, *), #available(macOS 13.0, *) {
-            unfairLock = OSStorageLock()
-        } else {
-            unfairLock = UnfairStorageLock()
-        }
+        // Floors are iOS 26 / macOS 15: OSAllocatedUnfairLock is always available.
+        unfairLock = OSStorageLock()
     }
 
     deinit {
@@ -63,8 +60,6 @@ final class UnfairLock: Lock {
     }
 }
 
-@available(iOS 16.0, *)
-@available(macOS 13, *)
 private class OSStorageLock: Lock {
     @usableFromInline
     let osLock = OSAllocatedUnfairLock()
@@ -88,45 +83,5 @@ private class OSStorageLock: Lock {
     }
 
     func deallocate() {} // no-op
-}
-
-private class UnfairStorageLock: Lock {
-
-    @usableFromInline
-    let unfairLock: UnsafeMutablePointer<os_unfair_lock>
-
-    init() {
-        unfairLock = .allocate(capacity: 1)
-        unfairLock.initialize(to: os_unfair_lock())
-    }
-
-    func deallocate() {
-        unfairLock.deinitialize(count: 1)
-        unfairLock.deallocate()
-    }
-
-    @inlinable
-    func withLock<Result>(body: () throws -> Result) rethrows -> Result {
-        os_unfair_lock_lock(unfairLock)
-        defer { os_unfair_lock_unlock(unfairLock) }
-        return try body()
-    }
-
-    @inlinable
-    func withLock(body: () -> Void) {
-        os_unfair_lock_lock(unfairLock)
-        defer { os_unfair_lock_unlock(unfairLock) }
-        body()
-    }
-
-    @inlinable
-    func lock() {
-        os_unfair_lock_lock(unfairLock)
-    }
-
-    @inlinable
-    func unlock() {
-        os_unfair_lock_unlock(unfairLock)
-    }
 }
 #endif

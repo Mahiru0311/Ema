@@ -28,11 +28,8 @@ struct ScenePreservingScrollView<Content: View>: View {
     /// Transparent room inside the scroll view, cancelled by the same negative
     /// padding outside, keeps the layout while every finger contact on the
     /// content fits within the scroll view.
-    private var fingerTouchClearance: CGFloat {
-        guard axes == .horizontal else { return 0 }
-        if #available(iOS 17.0, *) { return 0 }
-        return 44
-    }
+    /// iOS 16 dropped finger taps at the scroll view edge; floor is 26.0.
+    private var fingerTouchClearance: CGFloat { 0 }
     #endif
 
     init(_ axes: Axis.Set = .vertical, showsIndicators: Bool = true, isPrimaryContent: Bool = true,
@@ -90,7 +87,7 @@ private struct IPadScrollOverflow: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 17.0, *), enabled {
+        if enabled {
             content.scrollClipDisabled()
         } else {
             content

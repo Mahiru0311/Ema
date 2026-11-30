@@ -499,7 +499,7 @@ struct MainWindow: View {
             path = []
             sidebarSearchFocusRequested = true
         })
-        if #available(iOS 26.0, *), iPadChrome == .native {
+        if iPadChrome == .native {
             sidebar
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.hidden, for: .navigationBar)

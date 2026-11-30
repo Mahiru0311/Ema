@@ -44,7 +44,6 @@ extension EnvironmentValues {
     }
 }
 
-@available(iOS 26.0, *)
 private struct NativeIPadRoot: View {
     @Binding var path: [Destination]
 
@@ -235,434 +234,6 @@ struct IPadSplitStyle: ViewModifier {
     }
 }
 
-/// Before iOS 18 the player is presented by UIKit rather than `fullScreenCover`.
-/// A full-screen cover takes the page underneath out of the window once it is
-/// up, so dragging the player down showed a black window, and the page was put
-/// back with a flash on dismissal. An over-full-screen presentation keeps the
-/// page in place underneath for the whole time the player is shown.
-///
-/// UIKit only mounts the player here (no system animation). Opening, closing
-/// and the handle drag all run through `CoverZoomMotion`, which grows the
-/// player out of the mini player and shrinks it back, like the iOS 18 zoom.
-private struct OverFullScreenCover<CoverContent: View>: UIViewControllerRepresentable {
-    @Binding var isPresented: Bool
-    var onDismiss: () -> Void
-    @ViewBuilder var content: () -> CoverContent
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIViewController(context: Context) -> UIViewController {
-        let anchor = UIViewController()
-        anchor.view.backgroundColor = .clear
-        anchor.view.isUserInteractionEnabled = false
-        anchor.view.isAccessibilityElement = false
-        return anchor
-    }
-
-    func updateUIViewController(_ anchor: UIViewController, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.anchor = anchor
-        coordinator.onDismiss = onDismiss
-        coordinator.wantsPresented = { isPresented }
-        let binding = $isPresented
-        coordinator.requestDismiss = { binding.wrappedValue = false }
-        coordinator.makeContent = { AnyView(content()) }
-        if let hosting = coordinator.hosting { hosting.rootView = AnyView(content()) }
-        coordinator.sync()
-    }
-
-    static func dismantleUIViewController(_ anchor: UIViewController, coordinator: Coordinator) {
-        coordinator.wantsPresented = { false }
-        coordinator.sync()
-    }
-
-    @MainActor
-    final class Coordinator {
-        weak var anchor: UIViewController?
-        var hosting: UIHostingController<AnyView>?
-        var onDismiss: () -> Void = {}
-        var wantsPresented: () -> Bool = { false }
-        var requestDismiss: () -> Void = {}
-        var makeContent: () -> AnyView = { AnyView(EmptyView()) }
-        private var motion: CoverZoomMotion?
-        private var isTransitioning = false
-        private var syncScheduled = false
-
-        /// Brings UIKit in line with the binding. Runs after the current
-        /// SwiftUI update and never starts a transition while one is running.
-        func sync() {
-            guard !syncScheduled else { return }
-            syncScheduled = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.syncScheduled = false
-                guard !self.isTransitioning else { return }
-                if self.wantsPresented() { self.present() } else { self.dismiss() }
-            }
-        }
-
-        private func present() {
-            guard hosting == nil, let anchor, let window = anchor.view.window,
-                  var top = window.rootViewController else { return }
-            while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-            let hosting = UIHostingController(rootView: makeContent())
-            hosting.modalPresentationStyle = .overFullScreen
-            hosting.modalPresentationCapturesStatusBarAppearance = true
-            hosting.view.backgroundColor = .clear
-            // Hidden until the motion takes over, so the first mounted frame
-            // never shows the player at full size.
-            hosting.view.alpha = 0
-            self.hosting = hosting
-            let motion = CoverZoomMotion(surface: hosting.view) { [weak self] in
-                self?.requestDismiss()
-            }
-            self.motion = motion
-            isTransitioning = true
-            top.present(hosting, animated: false) { [weak self] in
-                motion.open { [weak self] in
-                    self?.isTransitioning = false
-                    self?.sync()
-                }
-            }
-        }
-
-        private func dismiss() {
-            guard let hosting else { return }
-            guard let presenter = hosting.presentingViewController else {
-                finishDismissal()
-                return
-            }
-            isTransitioning = true
-            let unmount = { [weak self] in
-                presenter.dismiss(animated: false) { [weak self] in
-                    self?.finishDismissal()
-                }
-            }
-            if let motion { motion.close(completion: unmount) } else { unmount() }
-        }
-
-        private func finishDismissal() {
-            motion?.invalidate()
-            motion = nil
-            hosting = nil
-            isTransitioning = false
-            onDismiss()
-            sync()
-        }
-    }
-}
-
-/// Drives the pre-iOS 18 player surface: grows it out of the mini player,
-/// follows a downward drag from the handle, and shrinks it back into the mini
-/// player with the release velocity. The surface keeps its full-size layout
-/// throughout; only its transform and a rounded mask change, so the lyrics
-/// and the Metal background are never laid out at in-between sizes.
-///
-/// The drag is a UIKit recognizer measured in window coordinates: the surface
-/// itself moves under the finger, so its own coordinates cannot be used.
-@MainActor
-private final class CoverZoomMotion: NSObject, UIGestureRecognizerDelegate {
-    private weak var surface: UIView?
-    private let requestDismiss: () -> Void
-    private let mask = UIView()
-    private var animator: UIViewPropertyAnimator?
-    private var fadeAnimator: UIViewPropertyAnimator?
-    private var pan: UIPanGestureRecognizer?
-    /// Normalized release velocity for the next close, set by a dismissing drag.
-    private var pendingCloseVelocity: CGFloat = 0
-    private var dragStart: CGFloat = 0
-
-    private static let dragCornerRadius: CGFloat = 36
-    private static let dragMinimumScale: CGFloat = 0.86
-
-    private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
-
-    init(surface: UIView, requestDismiss: @escaping () -> Void) {
-        self.surface = surface
-        self.requestDismiss = requestDismiss
-        super.init()
-        mask.backgroundColor = .black
-        mask.layer.cornerCurve = .continuous
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        pan.delegate = self
-        pan.maximumNumberOfTouches = 1
-        pan.isEnabled = false
-        surface.addGestureRecognizer(pan)
-        self.pan = pan
-    }
-
-    func invalidate() {
-        animator?.stopAnimation(true)
-        animator = nil
-        fadeAnimator?.stopAnimation(true)
-        fadeAnimator = nil
-        if let pan { pan.view?.removeGestureRecognizer(pan) }
-        pan = nil
-    }
-
-    // MARK: Open / close
-
-    func open(completion: @escaping () -> Void) {
-        guard let surface else { completion(); return }
-        surface.layoutIfNeeded()
-        // The player takes the handle drag and the close from its first frame:
-        // both interrupt the open, so the transition ends for the presenter now
-        // rather than when the spring finally settles.
-        defer {
-            pan?.isEnabled = true
-            completion()
-        }
-        if reduceMotion {
-            run(UIViewPropertyAnimator(duration: 0.2, curve: .easeInOut) { surface.alpha = 1 }) { position in
-                if position == .end { self.settleOpen() }
-            }
-            return
-        }
-        apply(collapsedGeometry(of: surface), to: surface)
-        surface.alpha = 0
-        // The player covers the mini player within the first few frames, so
-        // the grow reads as one surface rather than a fade over a scale.
-        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-            surface.alpha = 1
-        }
-        // Response-based like the iOS 18 zoom: a soft start, no hard stop.
-        let animator = UIViewPropertyAnimator(
-            duration: 0,
-            timingParameters: Self.spring(response: 0.5, dampingFraction: 0.94)
-        )
-        animator.addAnimations { self.apply(.expanded(surface.bounds), to: surface) }
-        run(animator) { position in
-            if position == .end { self.settleOpen() }
-        }
-    }
-
-    func close(completion: @escaping () -> Void) {
-        guard let surface else { completion(); return }
-        pan?.isEnabled = false
-        let velocity = pendingCloseVelocity
-        pendingCloseVelocity = 0
-        animator?.stopAnimation(true)
-        animator = nil
-        if reduceMotion {
-            run(UIViewPropertyAnimator(duration: 0.2, curve: .easeInOut) { surface.alpha = 0 }) { _ in
-                completion()
-            }
-            return
-        }
-        if surface.mask == nil { installMask(on: surface, geometry: .expanded(surface.bounds)) }
-        let target = collapsedGeometry(of: surface)
-        let animator = UIViewPropertyAnimator(
-            duration: 0,
-            timingParameters: Self.spring(response: 0.42, dampingFraction: 1, velocity: velocity)
-        )
-        animator.addAnimations { self.apply(target, to: surface) }
-        guard target.fades else {
-            run(animator) { _ in completion() }
-            return
-        }
-        // Cross-fade into the mini player as the shrink lands. The fade, not
-        // the spring's long settling tail, ends the transition.
-        var finished = false
-        let finish = { [weak self] in
-            guard !finished else { return }
-            finished = true
-            self?.animator?.stopAnimation(true)
-            self?.animator = nil
-            self?.fadeAnimator = nil
-            completion()
-        }
-        let fade = UIViewPropertyAnimator(duration: 0.2, controlPoint1: CGPoint(x: 0.42, y: 0),
-                                          controlPoint2: CGPoint(x: 1, y: 1)) { surface.alpha = 0 }
-        fade.addCompletion { _ in finish() }
-        fadeAnimator = fade
-        run(animator) { _ in finish() }
-        fade.startAnimation(afterDelay: velocity > 1 ? 0.1 : 0.16)
-    }
-
-    /// A spring described like SwiftUI's `.spring(response:dampingFraction:)`.
-    /// UIKit derives the duration from it, so the motion never stops abruptly.
-    private static func spring(response: CGFloat, dampingFraction: CGFloat,
-                               velocity: CGFloat = 0) -> UISpringTimingParameters {
-        let stiffness = pow(2 * .pi / response, 2)
-        let damping = 4 * .pi * dampingFraction / response
-        return UISpringTimingParameters(mass: 1, stiffness: stiffness, damping: damping,
-                                        initialVelocity: CGVector(dx: velocity, dy: velocity))
-    }
-
-    private func settleOpen() {
-        guard let surface else { return }
-        surface.transform = .identity
-        surface.alpha = 1
-        surface.mask = nil
-        pan?.isEnabled = true
-    }
-
-    private func run(_ animator: UIViewPropertyAnimator,
-                     completion: @escaping (UIViewAnimatingPosition) -> Void) {
-        self.animator = animator
-        animator.addCompletion { [weak self] position in
-            if self?.animator === animator { self?.animator = nil }
-            completion(position)
-        }
-        animator.startAnimation()
-    }
-
-    // MARK: Geometry
-
-    private struct Geometry {
-        var transform: CGAffineTransform
-        /// Visible part of the surface, in its own (untransformed) bounds.
-        var maskFrame: CGRect
-        var cornerRadius: CGFloat
-        var fades = false
-
-        static func expanded(_ bounds: CGRect) -> Geometry {
-            Geometry(transform: .identity, maskFrame: bounds, cornerRadius: 0)
-        }
-    }
-
-    /// The surface scaled to the mini player's width, centered on it, and
-    /// masked to a strip of the mini player's height. Without a visible mini
-    /// player it slides off the bottom edge instead.
-    private func collapsedGeometry(of surface: UIView) -> Geometry {
-        let bounds = surface.bounds
-        guard let window = surface.window,
-              let zoomSource = NowPlayingZoomSource.source(within: window.bounds),
-              bounds.width > 0 else {
-            return Geometry(
-                transform: CGAffineTransform(translationX: 0, y: bounds.height),
-                maskFrame: bounds,
-                cornerRadius: 0
-            )
-        }
-        // The surface fills the window, so window and surface centers agree.
-        let source = zoomSource.frame
-        let center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
-        let scale = max(0.05, source.width / bounds.width)
-        let height = min(bounds.height, source.height / scale)
-        let radius = zoomSource.cornerRadius / scale
-        return Geometry(
-            transform: CGAffineTransform(translationX: source.midX - center.x, y: source.midY - center.y)
-                .scaledBy(x: scale, y: scale),
-            maskFrame: CGRect(x: 0, y: bounds.midY - height / 2, width: bounds.width, height: height),
-            cornerRadius: radius,
-            fades: true
-        )
-    }
-
-    private func dragGeometry(of surface: UIView, translation: CGFloat) -> Geometry {
-        let bounds = surface.bounds
-        let progress = min(1, max(0, translation) / max(1, bounds.height))
-        let scale = 1 - (1 - Self.dragMinimumScale) * progress
-        let radius = Self.dragCornerRadius * min(1, translation / 40)
-        return Geometry(
-            transform: CGAffineTransform(translationX: 0, y: max(0, translation))
-                .scaledBy(x: scale, y: scale),
-            maskFrame: bounds,
-            cornerRadius: max(0, radius) / scale
-        )
-    }
-
-    private func installMask(on surface: UIView, geometry: Geometry) {
-        mask.frame = geometry.maskFrame
-        mask.layer.cornerRadius = geometry.cornerRadius
-        surface.mask = mask
-    }
-
-    private func apply(_ geometry: Geometry, to surface: UIView) {
-        if surface.mask == nil { surface.mask = mask }
-        surface.transform = geometry.transform
-        mask.frame = geometry.maskFrame
-        mask.layer.cornerRadius = geometry.cornerRadius
-    }
-
-    // MARK: Drag
-
-    /// Only drags that start on the handle row and head downward close the
-    /// player; elsewhere drags stay with lyrics and controls.
-    func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-        guard let pan = recognizer as? UIPanGestureRecognizer, let surface else { return false }
-        let velocity = pan.velocity(in: surface.window)
-        guard velocity.y > abs(velocity.x) else { return false }
-        let inset = surface.safeAreaInsets
-        let height = surface.bounds.height - inset.top - inset.bottom
-        let handleInset = UIDevice.current.userInterfaceIdiom == .pad
-            ? NowPlayingSplitGeometry.verticalInset(height: height)
-            : NowPlayingPresentationMetrics.indicatorTopSpacing
-        return pan.location(in: surface).y <= inset.top + handleInset + 44
-    }
-
-    func gestureRecognizer(_ recognizer: UIGestureRecognizer,
-                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
-    }
-
-    @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
-        guard let surface else { return }
-        // Window coordinates do not move with the surface under the finger.
-        let translation = pan.translation(in: surface.window).y
-        switch pan.state {
-        case .began:
-            // May interrupt the open; the drag continues from full size.
-            animator?.stopAnimation(true)
-            animator = nil
-            surface.alpha = 1
-            dragStart = translation
-            if !reduceMotion { installMask(on: surface, geometry: .expanded(surface.bounds)) }
-        case .changed:
-            let distance = max(0, translation - dragStart)
-            if reduceMotion {
-                surface.alpha = 1 - min(1, distance / max(1, surface.bounds.height))
-            } else {
-                apply(dragGeometry(of: surface, translation: distance), to: surface)
-            }
-        case .ended, .cancelled, .failed:
-            let distance = max(0, translation - dragStart)
-            let velocity = pan.state == .ended ? pan.velocity(in: surface.window).y : 0
-            if pan.state == .ended, NowPlayingPresentationMetrics.shouldDismiss(
-                translation: distance,
-                predictedTranslation: distance + velocity * 0.25
-            ) {
-                pendingCloseVelocity = closeVelocity(of: surface, velocity: velocity)
-                requestDismiss()
-            } else {
-                springBack(surface, velocity: velocity)
-            }
-        default:
-            break
-        }
-    }
-
-    /// UIKit springs take velocity relative to the distance left to travel.
-    private func closeVelocity(of surface: UIView, velocity: CGFloat) -> CGFloat {
-        guard velocity > 0 else { return 0 }
-        let current = surface.transform.ty
-        let target = collapsedGeometry(of: surface).transform.ty
-        let remaining = target - current
-        guard abs(remaining) > 1 else { return 0 }
-        return min(8, max(0, velocity / remaining))
-    }
-
-    private func springBack(_ surface: UIView, velocity: CGFloat) {
-        if reduceMotion {
-            run(UIViewPropertyAnimator(duration: 0.2, curve: .easeOut) { surface.alpha = 1 }) { _ in
-                self.settleOpen()
-            }
-            return
-        }
-        let remaining = surface.transform.ty
-        let relative = remaining > 1 ? min(8, max(0, -velocity / remaining)) : 0
-        let animator = UIViewPropertyAnimator(
-            duration: 0,
-            timingParameters: Self.spring(response: 0.38, dampingFraction: 0.86, velocity: relative)
-        )
-        animator.addAnimations { self.apply(.expanded(surface.bounds), to: surface) }
-        run(animator) { position in
-            if position == .end { self.settleOpen() }
-        }
-    }
-}
-
 /// Before iOS 18 SwiftUI inherits UIKit's rotation animation and interpolates
 /// the whole player's layout from the old size to the new one, so lyrics and
 /// controls are drawn at in-between sizes and clipped while the screen turns.
@@ -682,115 +253,6 @@ enum CoverRotation {
         guard active > 0 else { return }
         active -= 1
         if active == 0 { NotificationCenter.default.post(name: didEnd, object: nil) }
-    }
-}
-
-/// Before iOS 18 the cover's window bounds turn through in-between sizes while
-/// its content already has the final layout, and the transparent cover would
-/// show the page underneath at the corners. This embedded controller receives
-/// the system's rotation callbacks and, for the length of the rotation only,
-/// puts a snapshot of the player's own background behind the cover, scaled to
-/// fill a square on the screen's long side. UIKit keeps it centered, so it
-/// covers both orientations without being resized or rendered a second time.
-private struct CoverRotationBackdrop: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) {}
-
-    final class Controller: UIViewController {
-        private var backdrop: UIView?
-        private var coverSurface: UIView? {
-            var root: UIViewController = self
-            while let parent = root.parent { root = parent }
-            return root.view
-        }
-
-        override func loadView() {
-            view = UIView()
-            view.backgroundColor = .clear
-            view.isUserInteractionEnabled = false
-            view.isAccessibilityElement = false
-        }
-
-        override func viewWillTransition(to size: CGSize,
-                                         with coordinator: UIViewControllerTransitionCoordinator) {
-            // Set before super: UIKit resizes the cover right after this call.
-            CoverRotation.begin()
-            showBackdrop()
-            super.viewWillTransition(to: size, with: coordinator)
-            coordinator.animate(alongsideTransition: { [weak self] _ in
-                // The cover already has its final layout, but UIKit also gives
-                // the cover and the native views inside it (such as the Metal
-                // background) frame animations from the old size. Drop them:
-                // the content keeps its final size and only the cover's center
-                // follows the turning window, so everything stays centered.
-                guard let surface = self?.coverSurface else { return }
-                Self.settle(surface)
-                DispatchQueue.main.async { Self.settle(surface) }
-            }) { [weak self] _ in
-                CoverRotation.end()
-                self?.hideBackdrop()
-            }
-        }
-
-        override func viewWillDisappear(_ animated: Bool) {
-            super.viewWillDisappear(animated)
-            backdrop?.removeFromSuperview()
-            backdrop = nil
-        }
-
-        private func showBackdrop() {
-            guard let surface = coverSurface, let container = surface.superview,
-                  let background = Self.firstView(of: FluidBackgroundNativeView.self, in: surface),
-                  background.bounds.width > 0, background.bounds.height > 0,
-                  let snapshot = background.snapshotView(afterScreenUpdates: false) else { return }
-            backdrop?.removeFromSuperview()
-            let screen = container.window?.screen.bounds.size ?? UIScreen.main.bounds.size
-            let side = max(screen.width, screen.height)
-            let square = UIView(frame: CGRect(x: 0, y: 0, width: side, height: side))
-            square.center = CGPoint(x: container.bounds.midX, y: container.bounds.midY)
-            square.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin,
-                                       .flexibleTopMargin, .flexibleBottomMargin]
-            square.backgroundColor = .black
-            square.isUserInteractionEnabled = false
-            square.accessibilityElementsHidden = true
-            // Aspect-fill the square with the current background.
-            let scale = side / min(background.bounds.width, background.bounds.height)
-            snapshot.center = CGPoint(x: side / 2, y: side / 2)
-            snapshot.transform = CGAffineTransform(scaleX: scale, y: scale)
-            square.addSubview(snapshot)
-            container.insertSubview(square, belowSubview: surface)
-            backdrop = square
-        }
-
-        private func hideBackdrop() {
-            guard let square = backdrop else { return }
-            backdrop = nil
-            UIView.animate(withDuration: 0.15, animations: { square.alpha = 0 }) { _ in
-                square.removeFromSuperview()
-            }
-        }
-
-        private static func settle(_ surface: UIView) {
-            surface.layer.removeAnimation(forKey: "bounds.size")
-            surface.layer.removeAnimation(forKey: "bounds.origin")
-            func settleDescendants(of layer: CALayer) {
-                for child in layer.sublayers ?? [] {
-                    for key in ["position", "bounds.size", "bounds.origin", "anchorPoint"] {
-                        child.removeAnimation(forKey: key)
-                    }
-                    settleDescendants(of: child)
-                }
-            }
-            settleDescendants(of: surface.layer)
-        }
-
-        private static func firstView<T: UIView>(of type: T.Type, in root: UIView) -> T? {
-            if let match = root as? T { return match }
-            for child in root.subviews {
-                if let match = firstView(of: type, in: child) { return match }
-            }
-            return nil
-        }
     }
 }
 
@@ -887,17 +349,9 @@ public struct IOSMainWindow: View {
         settings.showMainWindowAmbientBackground
     }
 
-    @ViewBuilder
+    /// The player is a full-screen cover with the system zoom transition
+    /// out of the mini player (iOS 18+; floor is 26.0).
     private var presentationRoot: some View {
-        if #available(iOS 18.0, *) {
-            zoomNowPlayingRoot
-        } else {
-            coverNowPlayingRoot
-        }
-    }
-
-    @available(iOS 18.0, *)
-    private var zoomNowPlayingRoot: some View {
         appContent
             .fullScreenCover(isPresented: $player.showNowPlaying, onDismiss: finishPlayerDismissal) {
                 systemNowPlayingPresentation
@@ -910,47 +364,9 @@ public struct IOSMainWindow: View {
             }
     }
 
-    @ViewBuilder
     private var systemNowPlayingPresentation: some View {
-        if #available(iOS 16.4, *) {
-            nowPlayingPresentation()
-                .presentationBackground(.clear)
-        } else {
-            nowPlayingPresentation()
-        }
-    }
-
-    /// iOS 16–17 present the player over the full screen through UIKit, so the
-    /// system owns sizing, safe areas and rotation while the page stays in
-    /// place underneath. The system zoom transition is iOS 18+, so the cover
-    /// zooms out of the mini player and closes by handle drag on its own.
-    private var coverNowPlayingRoot: some View {
-        appContent
-            .background(
-                OverFullScreenCover(isPresented: $player.showNowPlaying, onDismiss: finishPlayerDismissal) {
-                    systemNowPlayingPresentation
-                        .transaction { transaction in
-                            guard CoverRotation.isActive else { return }
-                            transaction.animation = nil
-                            transaction.disablesAnimations = true
-                        }
-                        .background(CoverRotationBackdrop())
-                        // A UIKit presentation does not inherit this tree's environment.
-                        .environment(\.nowPlayingTransitionNamespace, nowPlayingTransition)
-                        .environmentObject(player)
-                        .environmentObject(account)
-                        .environmentObject(settings)
-                        .environmentObject(toasts)
-                        .environmentObject(artworkStore)
-                        .tint(Theme.accent)
-                        .preferredColorScheme(settings.appearance.colorScheme)
-                        .environment(\.openLogin, { showLogin = true })
-                        .environment(\.openDestination, openDestination)
-                        // iPadOS 16 does not keep scenePhase current inside a
-                        // UIKit-presented host; pass the window's own phase.
-                        .environment(\.scenePhase, scenePhase)
-                }
-            )
+        nowPlayingPresentation()
+            .presentationBackground(.clear)
     }
 
     private func openPlayerDestination(_ destination: Destination) {
@@ -968,14 +384,10 @@ public struct IOSMainWindow: View {
         destination?()
     }
 
-    @ViewBuilder
     private var appContent: some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
-            if #available(iOS 26.0, *) {
-                NativeIPadRoot(path: $iPadPath)
-            } else {
-                LegacyIPadRoot(path: $iPadPath)
-            }
+            // iOS floor is 26.0: the native iPad chrome is the only path.
+            NativeIPadRoot(path: $iPadPath)
         } else {
             tabInterface
                 .overlay {
@@ -1008,22 +420,9 @@ public struct IOSMainWindow: View {
         .modifier(ToastOverlay())
     }
 
-    @ViewBuilder
+    /// System TabView with the mini player in `tabViewBottomAccessory`
+    /// (iOS floor is 26.0; the pre-26 custom tab interface is deleted).
     private var tabInterface: some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            iOS26TabInterface
-        } else {
-            customTabInterface
-        }
-        #else
-        customTabInterface
-        #endif
-    }
-
-    #if compiler(>=6.2)
-    @available(iOS 26.0, *)
-    private var iOS26TabInterface: some View {
         iOS26TabView
             .tabBarMinimizeBehavior(.never)
             .modifier(MiniPlayerAccessoryModifier(
@@ -1032,7 +431,6 @@ public struct IOSMainWindow: View {
             ))
     }
 
-    @available(iOS 26.0, *)
     private var iOS26TabView: some View {
         TabView(selection: $selectedTab) {
             Tab("推荐", systemImage: "house", value: .home) {
@@ -1046,41 +444,6 @@ public struct IOSMainWindow: View {
             Tab("我的", systemImage: "person.crop.circle", value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
             }
-        }
-    }
-    #endif
-
-    private var customTabInterface: some View {
-        ZStack(alignment: .bottom) {
-            ZStack {
-                page(.home) { tabStack(.home) { HomeView() } }
-                page(.search) { tabStack(.search) { SearchView(query: "").id(account.sessionRevision) } }
-                page(.library) { tabStack(.library) { LibraryView(showLogin: $showLogin) } }
-            }
-
-            legacyBottomBar
-                .padding(.bottom, 6)
-        }
-    }
-
-    /// The mini player sits above a tab bar that always stays expanded.
-    private var legacyBottomBar: some View {
-        VStack(spacing: Theme.Layout.FloatingChrome.barSpacing) {
-            IOSMiniPlayerBar(presentation: .legacyOverlay)
-                .frame(height: Theme.Layout.FloatingChrome.miniPlayerHeight)
-                .nowPlayingTransitionSource(in: nowPlayingTransition)
-
-            GlassTabBar(items: IOSTab.barItems, selection: $selectedTab, onReselect: popToRoot)
-                .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
-        }
-        .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
-    }
-
-    private func popToRoot(_ tab: IOSTab) {
-        switch tab {
-        case .home: homePath = []
-        case .search: searchPath = []
-        case .library: libraryPath = []
         }
     }
 
@@ -1105,17 +468,6 @@ public struct IOSMainWindow: View {
         NavigationStack(path: binding(for: tab)) {
             content().appDestinations()
         }
-    }
-
-    @ViewBuilder
-    private func page<Content: View>(
-        _ tab: IOSTab,
-        @ViewBuilder _ content: () -> Content
-    ) -> some View {
-        content()
-            .opacity(selectedTab == tab ? 1 : 0)
-            .allowsHitTesting(selectedTab == tab)
-            .zIndex(selectedTab == tab ? 1 : 0)
     }
 
     private func binding(for tab: IOSTab) -> Binding<[Destination]> {
@@ -1171,8 +523,6 @@ private struct NowPlayingLoginPresenter: ViewModifier {
 
 // MARK: - Mini player bar for iOS
 
-#if compiler(>=6.2)
-@available(iOS 26.0, *)
 private struct MiniPlayerAccessoryModifier: ViewModifier {
     let transitionNamespace: Namespace.ID
     let colorScheme: ColorScheme
@@ -1187,7 +537,6 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
     }
 }
 
-@available(iOS 26.0, *)
 private struct IOSMiniPlayerAccessory: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     let transitionNamespace: Namespace.ID
@@ -1207,17 +556,17 @@ private struct IOSMiniPlayerAccessory: View {
 #endif
 
 extension View {
+    /// Zoom-transition source for the Now Playing cover (iOS 18+;
+    /// floor is 26.0). The namespace is always set by the root view.
     @ViewBuilder
     func nowPlayingTransitionSource(in namespace: Namespace.ID?) -> some View {
-        if #available(iOS 18.0, *), let namespace {
+        if let namespace {
             matchedTransitionSource(
                 id: NowPlayingTransitionID.surface,
                 in: namespace
             )
         } else {
-            // Pre-18 the cover zooms out of the mini player by hand (see
-            // CoverZoomMotion), so it needs the mini player's frame.
-            modifier(NowPlayingZoomSourceReporter(cornerRadius: Theme.Layout.iPadChromeCornerRadius))
+            self
         }
     }
 }

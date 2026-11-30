@@ -151,7 +151,7 @@ enum Theme {
             /// Total height of legacy mini player bar: 44pt button + 2 * 4pt vertical padding.
             static let miniPlayerHeight: CGFloat = 52
             static let horizontalMargin: CGFloat = 12
-            /// Spacing between mini player and tab bar in customTabInterface.
+            /// Spacing between mini player and tab bar in the floating chrome.
             static let barSpacing: CGFloat = 8
             /// Bottom padding under the tab bar.
             static let bottomMargin: CGFloat = 6
@@ -192,28 +192,19 @@ enum AppAnimation {
 }
 
 extension View {
-    /// `scrollClipDisabled` is iOS 17 / macOS 14; older systems clip normally.
-    @ViewBuilder
+    /// `scrollClipDisabled` is iOS 17 / macOS 14; both floors are above it.
     func compatScrollClipDisabled() -> some View {
-        if #available(iOS 17.0, macOS 14.0, *) { scrollClipDisabled() } else { self }
+        scrollClipDisabled()
     }
 
     /// Hides the toolbar background; `toolbarBackgroundVisibility` is
-    /// macOS 15+/iOS 18+, so iOS 17 falls back to `toolbarBackground`.
-    @ViewBuilder
+    /// macOS 15+/iOS 18+, both floors are above it.
     func compatHiddenToolbarBackground() -> some View {
-        #if os(macOS)
         toolbarBackgroundVisibility(.hidden, for: .automatic)
-        #else
-        if #available(iOS 18.0, *) {
-            toolbarBackgroundVisibility(.hidden, for: .automatic)
-        } else {
-            toolbarBackground(.hidden, for: .navigationBar)
-        }
-        #endif
     }
 
-    /// Native glass on new systems, with the same fallback recipe across devices.
+    /// Native Liquid Glass. iOS floor is 26.0, so iOS always takes the
+    /// native path; macOS (floor 15.0) keeps the hand-built fallback below 26.
     func compatGlass(interactive: Bool = false, in shape: some Shape) -> some View {
         modifier(CompatibleGlassSurface(shape: shape, interactive: interactive))
     }
@@ -235,22 +226,15 @@ private struct CompatibleGlassSurface<S: Shape>: ViewModifier {
 
     @ViewBuilder
     private func nativeOrLegacy(_ content: Content) -> some View {
-        #if compiler(<6.2)
-        content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive))
-        #elseif os(macOS)
+        #if os(macOS)
         if #available(macOS 26.0, *) {
             content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
         } else {
             content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive))
         }
-        #elseif os(iOS)
-        if #available(iOS 26.0, *) {
-            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-        } else {
-            content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive))
-        }
         #else
-        content.modifier(LegacyGlassSurface(shape: shape, interactive: interactive))
+        // iOS floor is 26.0: native Liquid Glass, no legacy fallback.
+        content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
         #endif
     }
 }

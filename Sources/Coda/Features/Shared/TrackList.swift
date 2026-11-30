@@ -917,11 +917,7 @@ struct AddToPlaylistSheet: View {
     @ViewBuilder
     private var sheetContent: some View {
         #if os(iOS)
-        if #available(iOS 16.4, *) {
-            content.presentationBackground(Theme.barMaterial)
-        } else {
-            content.background(Theme.barMaterial)
-        }
+        content.presentationBackground(Theme.barMaterial)
         #else
         content.background(Theme.barMaterial)
         #endif
