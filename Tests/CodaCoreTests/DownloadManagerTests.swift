@@ -675,7 +675,7 @@ struct DownloadManagerTests {
         let observer = h.manager.$offlineTracks.dropFirst().sink { counts.append($0.filter(\.isDownloaded).count) }
         defer { observer.cancel() }
         let start = ContinuousClock.now
-        #expect(await h.manager.deleteLocalAudio(trackIDs: Set(-600...-1)))
+        #expect(await h.manager.deleteLocalAudio(trackIDs: Set(-600 ... -1)))
         print("Removed 600 downloaded songs in \(start.duration(to: .now))")
         #expect(!counts.isEmpty && counts.allSatisfy { $0 == 0 })
         let saved = try await h.persistence.load()
