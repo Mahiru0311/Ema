@@ -322,12 +322,16 @@ private let fluidBackgroundPixelReadbackUnavailable = false
         let dark = try render(time: 12, dark: 1)
         let contrast = try render(time: 12, dark: 1, contrast: 1)
         func difference(_ a: [UInt8], _ b: [UInt8]) -> Double {
-            Double(zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(a.count)
+            let total: Int = zip(a, b).reduce(0) { sum, pair in
+                sum + abs(Int(pair.0) - Int(pair.1))
+            }
+            return Double(total) / Double(a.count)
         }
         func brightness(_ p: [UInt8]) -> Double {
-            stride(from: 0, to: p.count, by: 4).reduce(0.0) {
-                $0 + Double(p[$1]) * 0.114 + Double(p[$1 + 1]) * 0.587 + Double(p[$1 + 2]) * 0.299
-            } / Double(300 * 210)
+            let weighted: Double = stride(from: 0, to: p.count, by: 4).reduce(0.0) { total, i in
+                total + Double(p[i]) * 0.114 + Double(p[i + 1]) * 0.587 + Double(p[i + 2]) * 0.299
+            }
+            return weighted / Double(300 * 210)
         }
         // Broken into typed steps: Swift 6.2 times out type-checking the
         // one-line map with a throwing closure (Xcode 26 toolchain).
