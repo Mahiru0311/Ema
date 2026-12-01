@@ -24,14 +24,15 @@ struct MusicServiceCatalogTests {
     }
 
     @Test func externalHomeShelvesDoNotRequestUnavailableRegionalAPIs() async throws {
-        var requestedAreas: [Int] = []
+        var requestedSlots: [HomeDiscoverySlot] = []
         let track = try PlatformMusicAPI.decode(Track.self, ["id": -123, "name": "External fixture"])
         let model = HomeDiscoveryModel(fetchHome: { _ in [.playlists: .playlists([])] },
                                        fetchPlaylists: { _ in Issue.record("Existing playlist shelf should be reused"); return [] },
-                                       fetchSongs: { area in requestedAreas.append(area); return [track] },
-                                       availableSlots: { [.playlists, .trending] })
+                                       fetchSlot: { slot in requestedSlots.append(slot); return .songs([track]) },
+                                       availableSlots: { [.playlists, .trending] },
+                                       snapshotStore: HomeDiscoverySnapshotStore(directory: nil))
         await model.load(loggedIn: false, force: true)
-        #expect(requestedAreas == [0])
+        #expect(requestedSlots == [.trending])
         #expect(model.failedSlots.isEmpty)
         #expect(model.contents[.regional] == nil)
         guard case .songs(let tracks) = model.contents[.trending] else {

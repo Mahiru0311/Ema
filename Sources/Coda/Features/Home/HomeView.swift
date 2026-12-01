@@ -253,9 +253,22 @@ private struct StandardHomeView: View {
             await home
             await shelves
             await covers
+            // Discovery shelves load independently of the toplist/album/artist
+            // modules above: surface their failure in the same top banner,
+            // so a failed recommendation refresh is visible instead of a
+            // silently blank shelf. HomeViewModel clears the banner on its
+            // own next successful load.
+            if !discovery.failedSlots.isEmpty, model.refreshError == nil {
+                model.refreshError = String(localized: "部分推荐刷新失败，请重试")
+            }
         }
         .safeAreaInset(edge: .top) {
-            PanelRefreshFailure(message: model.refreshError) { Task { await model.reload(loggedIn: account.isLoggedIn) } }
+            PanelRefreshFailure(message: model.refreshError) {
+                Task {
+                    await model.reload(loggedIn: account.isLoggedIn)
+                    await discovery.load(loggedIn: account.isLoggedIn, force: true)
+                }
+            }
         }
     }
 

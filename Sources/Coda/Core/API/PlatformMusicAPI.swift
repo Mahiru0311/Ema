@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 /// Converts vendor models at the API boundary. Stable negative IDs keep all
 /// existing queues, caches and offline files separate from providers' raw IDs.
@@ -787,14 +788,51 @@ extension PlatformMusicAPI {
         throw MusicProviderError.unsupported
     }
 
+    /// Single-slot re-fetch of the same Kugou sources the combined home call
+    /// uses, for when that call missed a slot (transient failure). This is
+    /// the fallback `HomeDiscoveryModel` retries per slot; it is not a second
+    /// source, so a repeated failure still reports the slot as failed.
+    func homeDiscoverySlot(_ slot: HomeDiscoverySlot) async throws -> HomeDiscoveryContent {
+        guard provider == .kugou else { throw MusicProviderError.unsupported }
+        let api = KugouMusicAPI.shared
+        switch slot {
+        case .playlists:
+            return .playlists(try await recommendedPlaylists(limit: 30))
+        case .trending:
+            return .songs(try tracks(try await api.cardSongs(.hot)))
+        case .forYou:
+            return .songs(try tracks(try await api.cardSongs(.forYou)))
+        case .hiddenGems:
+            return .songs(try tracks(try await api.cardSongs(.hiddenGems)))
+        case .newSongs:
+            return .songs(try tracks(try await api.newSongs()))
+        case .regional, .radios:
+            throw MusicProviderError.unsupported
+        }
+    }
+
+    private static let homeLog = Logger(subsystem: "com.ema.music", category: "home-discovery")
+
+    /// Run one home part, logging its failure instead of swallowing it with
+    /// `try?`. A nil result still means "slot missing", but the cause is now
+    /// in the log instead of invisible.
+    private func attempt<T>(_ name: String, _ work: () async throws -> T) async -> T? {
+        do {
+            return try await work()
+        } catch {
+            Self.homeLog.error("Kugou home \(name, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
     /// 酷狗首页：近期热播用“热门好歌精选”卡片，不再与每日推荐重复。
     private func kugouHomeDiscovery(ticket: UUID) async throws -> [HomeDiscoverySlot: HomeDiscoveryContent] {
         let api = KugouMusicAPI.shared
-        async let playlists = try? recommendedPlaylists(limit: 30)
-        async let hot = try? api.cardSongs(.hot)
-        async let forYou = try? api.cardSongs(.forYou)
-        async let gems = try? api.cardSongs(.hiddenGems)
-        async let fresh = try? api.newSongs()
+        async let playlists = attempt("playlists") { try await self.recommendedPlaylists(limit: 30) }
+        async let hot = attempt("hot") { try await api.cardSongs(.hot) }
+        async let forYou = attempt("forYou") { try await api.cardSongs(.forYou) }
+        async let gems = attempt("hiddenGems") { try await api.cardSongs(.hiddenGems) }
+        async let fresh = attempt("newSongs") { try await api.newSongs() }
         let (lists, hotSongs, forYouSongs, gemSongs, newSongs) = await (playlists, hot, forYou, gems, fresh)
         try MusicProviderContext.shared.check(ticket)
         var content: [HomeDiscoverySlot: HomeDiscoveryContent] = [:]

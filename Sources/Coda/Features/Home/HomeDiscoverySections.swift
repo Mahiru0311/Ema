@@ -54,10 +54,16 @@ struct HomeDiscoverySections: View {
         }
     }
 
+    /// A slot is visible while it is loading or failed, not only while it
+    /// already has content: otherwise the skeleton, the "暂无内容" note and
+    /// the failure + retry row below are unreachable dead code and a failed
+    /// first load leaves the page silently blank.
     private var visibleSlots: [HomeDiscoverySlot] {
         account.provider.homeDiscoverySlots.filter { slot in
             guard slot.showsSongRows == songRows else { return false }
             if !account.isLoggedIn, slot.requiresLogin(on: account.provider) { return true }
+            if model.loadingSlots.contains(slot) { return true }
+            if model.failedSlots.contains(slot) { return true }
             return model.contents[slot].map { !$0.isEmpty } ?? false
         }
     }
