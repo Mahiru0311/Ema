@@ -26,25 +26,10 @@ struct AppAboutInfo {
     var repositoryURL: URL? { URL(string: "https://github.com/\(repository)") }
     var issuesURL: URL? { repositoryURL?.appendingPathComponent("issues") }
     var releasesURL: URL? { repositoryURL?.appendingPathComponent("releases") }
-    /// Invite link of the project's Telegram community group.
-    var communityURL: URL? { URL(string: "https://t.me/+pn4N_e-CBCZiMTc9") }
-    /// The project site is the repository's GitHub Pages address.
-    var websiteURL: URL? { Self.pagesURL(for: repository) }
+    // No community group and no project website: the Telegram group was
+    // Coda's, and the derived GitHub Pages address 404s (no such site).
 
     func fileURL(_ path: String) -> URL? { URL(string: "https://github.com/\(repository)/blob/main/\(path)") }
-
-    static func pagesURL(for repository: String) -> URL? {
-        let parts = repository.split(separator: "/")
-        guard parts.count == 2 else { return nil }
-        return URL(string: "https://\(parts[0].lowercased()).github.io/\(parts[1])/")
-    }
-
-    /// `host/path` without scheme or trailing slash, for compact display.
-    static func displayAddress(_ url: URL) -> String {
-        var text = (url.host ?? "") + url.path
-        while text.hasSuffix("/") { text.removeLast() }
-        return text
-    }
 
     private static func repositoryOwner(_ repository: String) -> String {
         repository.split(separator: "/").first.map(String.init) ?? repository
