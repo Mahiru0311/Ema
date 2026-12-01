@@ -103,7 +103,7 @@ final class QishuiPassportSession: NSObject, WKNavigationDelegate {
         bridge.web = web
         web.navigationDelegate = self
         #if DEBUG
-        if #available(macOS 13.3, iOS 16.4, *) { web.isInspectable = true }
+        web.isInspectable = true
         #endif
     }
 

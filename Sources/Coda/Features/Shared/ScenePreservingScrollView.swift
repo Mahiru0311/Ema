@@ -19,15 +19,6 @@ struct ScenePreservingScrollView<Content: View>: View {
 
     /// The legacy iPad floating chrome is gone; pages never overflow it now.
     private var allowsChromeOverflow: Bool { false }
-
-    /// iOS 16 drops a finger tap inside a nested horizontal scroll view when
-    /// the touch's contact radius (about 30pt on iPad) reaches past the scroll
-    /// view's top or bottom edge; a Pencil tap has no radius and still works.
-    /// Transparent room inside the scroll view, cancelled by the same negative
-    /// padding outside, keeps the layout while every finger contact on the
-    /// content fits within the scroll view.
-    /// iOS 16 dropped finger taps at the scroll view edge; floor is 26.0.
-    private var fingerTouchClearance: CGFloat { 0 }
     #endif
 
     init(_ axes: Axis.Set = .vertical, showsIndicators: Bool = true, isPrimaryContent: Bool = true,
@@ -50,11 +41,9 @@ struct ScenePreservingScrollView<Content: View>: View {
                     store: axes.contains(.vertical) ? scrollStore : nil, page: scrollPage,
                     isPrimaryContent: isPrimaryContent && axes == .vertical,
                     allowsChromeOverflow: allowsChromeOverflow))
-                .padding(.vertical, fingerTouchClearance)
                 #endif
         }
         #if os(iOS)
-        .padding(.vertical, -fingerTouchClearance)
         .modifier(IPadScrollOverflow(enabled: allowsChromeOverflow))
         #elseif os(macOS)
         .modifier(DesktopScrollOverflow(enabled: mainColumnGeometry != nil && !compactWindowLayout))

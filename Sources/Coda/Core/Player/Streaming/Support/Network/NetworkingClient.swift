@@ -6,11 +6,6 @@
 
 import Foundation
 
-enum DataStreamError: Error {
-    case unknown
-    case sessionDeinit
-}
-
 public enum NetworkError: LocalizedError, Equatable {
     case failure(Error)
     case serverError

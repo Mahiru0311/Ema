@@ -2173,11 +2173,10 @@ final class PlayerService: ObservableObject {
         }
     }
 
+    /// Same namespaced home as the macOS player state (PlayerService.swift);
+    /// the hardcoded "Coda" folder here was a rebrand leftover.
     private static var stateFileURL: URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Coda", isDirectory: true)
-        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        return support.appendingPathComponent("player-state.json")
+        CodaDirectories.applicationSupport().appendingPathComponent("player-state.json")
     }
 }
 #endif

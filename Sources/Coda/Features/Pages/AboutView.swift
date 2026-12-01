@@ -107,7 +107,8 @@ private struct AboutHeader: View {
     }
 }
 
-private struct AppIconImage: View {
+/// The app icon from the bundle (About page), also reused by onboarding.
+struct AppIconImage: View {
     var body: some View {
         #if os(macOS)
         Image(nsImage: NSApp.applicationIconImage)
@@ -128,7 +129,7 @@ private struct AppIconImage: View {
     }
 
     #if os(iOS)
-    private static let primaryIcon: UIImage? = {
+    static let primaryIcon: UIImage? = {
         for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
             guard let icons = Bundle.main.object(forInfoDictionaryKey: key) as? [String: Any],
                   let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],

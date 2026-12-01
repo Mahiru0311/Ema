@@ -39,11 +39,6 @@ struct PlaylistDetailResponse: Decodable {
     let privileges: [TrackPrivilege]?
 }
 
-struct AccountResponse: Decodable {
-    let code: Int
-    let profile: UserProfile?
-}
-
 struct SongDetailResponse: Decodable {
     let songs: [Track]
     let privileges: [TrackPrivilege]?
