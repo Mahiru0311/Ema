@@ -7,7 +7,7 @@ name: iOS IPA
 # committed under releases/ by the push script.
 on:
   push:
-    branches: [ema-phase0, ema-phase1, main]
+    branches: [ema-phase0, ema-phase1, ema-polish, main]
   workflow_dispatch:
 
 permissions:
