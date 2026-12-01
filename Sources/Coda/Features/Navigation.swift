@@ -148,7 +148,6 @@ struct DestinationsModifier: ViewModifier {
     #if os(iOS)
     @Environment(\.sceneScrollPage) private var scrollPage
     @Environment(\.mainColumnGeometry) private var mainColumnGeometry
-    @Environment(\.iPadChrome) private var iPadChrome
     #endif
 
     func body(content: Content) -> some View {
@@ -171,11 +170,7 @@ struct DestinationsModifier: ViewModifier {
                 .navigationBarBackButtonHidden(false)
         } else {
         #if os(iOS)
-        if let mainColumnGeometry, iPadChrome == .legacy {
-            destinationView(for: destination)
-                .iPadDestinationBackButton()
-                .legacyIPadContentClearance(geometry: mainColumnGeometry)
-        } else if let mainColumnGeometry {
+        if let mainColumnGeometry {
             // Pushed pages need their own subscription: NavigationStack can
             // retain the environment captured when the destination was pushed.
             IPadDetailColumnContent(geometry: mainColumnGeometry) {
@@ -268,14 +263,6 @@ extension View {
         #endif
     }
 
-    func legacyIPadContentClearance(geometry: MainColumnGeometry) -> some View {
-        #if os(iOS)
-        modifier(LegacyIPadContentClearance(geometry: geometry))
-        #else
-        self
-        #endif
-    }
-
     @ViewBuilder
     fileprivate func iPadDestinationBackButton() -> some View {
         #if os(iOS)
@@ -322,56 +309,24 @@ extension View {
 
 #if os(iOS)
 private struct PageHeaderTopPadding: ViewModifier {
-    var phoneLayout = PhonePageLayout()
     let defaultPadding: CGFloat
-    @Environment(\.iPadChrome) private var chrome
 
     func body(content: Content) -> some View {
-        content.padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !phoneLayout.isEnabled && chrome == .legacy
-                        ? 0 : defaultPadding)
+        content.padding(.top, defaultPadding)
     }
 }
 
 private struct IPadPlayerContentInset: ViewModifier {
     @Environment(\.compactWindowLayout) private var compactWindowLayout
-    @Environment(\.iPadChrome) private var chrome
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if compactWindowLayout {
             content
-        } else if chrome == .legacy {
-            content.padding(.bottom, Theme.Layout.iPadPlayerChromeClearance)
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) {
                 Color.clear.frame(height: Theme.Layout.iPadPlayerChromeClearance)
             }
-        }
-    }
-}
-
-/// Apply to every navigation destination, rather than to NavigationStack:
-/// iPadOS 16 does not reliably forward stack-level safe areas after pushes.
-private struct LegacyIPadContentClearance: ViewModifier {
-    @Environment(\.compactWindowLayout) private var compactWindowLayout
-    @ObservedObject var geometry: MainColumnGeometry
-    @Environment(\.iPadChrome) private var chrome
-    @Environment(\.legacyIPadSystemInsets) private var systemInsets
-    @Environment(\.legacyIPadKeyboardOverlap) private var keyboardOverlap
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if UIDevice.current.userInterfaceIdiom == .pad, chrome == .legacy, !compactWindowLayout {
-            content
-                .environment(\.musicLibraryContentWidth, geometry.layout.width)
-                // Explicit proposals avoid iPadOS 16 centering the search
-                // header above the window when nested safe-area insets shrink.
-                .padding(.top, systemInsets.top + SidebarLayout.outerInset)
-                .padding(.bottom, systemInsets.bottom + keyboardOverlap)
-                .padding(.leading, geometry.layout.leadingInset)
-                .background(LegacyIPadHostingSafeAreaProbe())
-        } else {
-            content
         }
     }
 }

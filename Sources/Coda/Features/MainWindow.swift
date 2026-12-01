@@ -9,9 +9,6 @@ struct MainWindow: View {
     @Environment(\.colorScheme) private var colorScheme
     #if os(iOS)
     @Environment(\.nowPlayingTransitionNamespace) private var compactPlayerNamespace
-    @Environment(\.iPadChrome) private var iPadChrome
-    @Environment(\.legacyIPadSystemInsets) private var legacySystemInsets
-    @Environment(\.legacyIPadKeyboardOverlap) private var legacyKeyboardOverlap
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     // App-switcher snapshots can temporarily propose a compact size class.
@@ -20,7 +17,6 @@ struct MainWindow: View {
     @State private var activeSizeClass: UserInterfaceSizeClass?
     @StateObject private var scrollPositions = SceneScrollPositionStore()
     @State private var viewportSize = SceneViewportSize()
-    @State private var compactPageBackground: Color?
     #endif
     #if os(macOS)
     // Observe only the chrome flags. Every other PlayerService change (queue,
@@ -156,7 +152,7 @@ struct MainWindow: View {
         #endif
         #if os(iOS)
         .background {
-            if iPadChrome == .native && !compactWindowLayout {
+            if !compactWindowLayout {
                 IPadMainColumnGeometryReader(geometry: mainColumnGeometry)
             }
         }
@@ -267,13 +263,9 @@ struct MainWindow: View {
         #if os(iOS)
         // Keep chrome outside navigation so pushes preserve its identity.
         // Each destination reserves its own sidebar and playback clearance.
-        if iPadChrome == .legacy {
-            legacyFloatingInterface
-        } else {
-            ZStack(alignment: .bottom) {
-                splitInterface
-                IPadMainColumnPlayerBar(geometry: mainColumnGeometry)
-            }
+        ZStack(alignment: .bottom) {
+            splitInterface
+            IPadMainColumnPlayerBar(geometry: mainColumnGeometry)
         }
         #else
         desktopFloatingInterface
@@ -307,26 +299,8 @@ struct MainWindow: View {
     private var compactInterface: some View {
         GeometryReader { viewport in
             Group {
-                #if os(iOS)
-                if iPadChrome == .legacy {
-                    CompactChromeHost(chromeHeight: compactBottomChromeHeight,
-                                      onPageBackgroundChange: { compactPageBackground = $0 }) {
-                        compactNavigation(width: viewport.size.width)
-                    } chrome: {
-                        compactBottomChrome
-                    }
-                    // Preferences do not cross a hosting-controller boundary.
-                    .preference(key: AppPageBackgroundKey.self, value: compactPageBackground)
-                } else {
-                    compactSwiftUIInterface(width: viewport.size.width)
-                }
-                #else
                 compactSwiftUIInterface(width: viewport.size.width)
-                #endif
             }
-            #if os(iOS)
-            .padding(.bottom, iPadChrome == .legacy ? legacyKeyboardOverlap : 0)
-            #endif
             .onAppear { mainColumnGeometry.update(.init(frame: CGRect(origin: .zero, size: viewport.size))) }
             .onChange(of: viewport.size) { mainColumnGeometry.update(.init(frame: CGRect(origin: .zero, size: $0))) }
         }
@@ -421,59 +395,6 @@ struct MainWindow: View {
     #endif
 
     #if os(iOS)
-    /// The navigation stack owns the full canvas. Chrome is composed above it,
-    /// while each destination reserves space for controls without splitting
-    /// the underlying page background into separate columns.
-    private var legacyFloatingInterface: some View {
-        GeometryReader { viewport in
-            let sidebarWidth = min(Theme.Layout.sidebarWidth, max(180, viewport.size.width * 0.32))
-            let leadingClearance = sidebarWidth + 20
-            let layout = MainColumnGeometry.Layout(frame: CGRect(
-                x: leadingClearance, y: 0,
-                width: max(0, viewport.size.width - leadingClearance),
-                height: viewport.size.height))
-            ZStack(alignment: .leading) {
-                detailStack
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // The full-screen canvas includes system indicator areas;
-                    // shelves still cannot draw outside the window.
-                    .clipped()
-                    .overlay {
-                        if settings.showMainWindowAmbientBackground {
-                            MainWindowAmbientBackground(
-                                colors: artworkStore.colors,
-                                intensity: settings.mainWindowAmbientBackgroundIntensity
-                            )
-                            .ignoresSafeArea(.container)
-                        }
-                    }
-                SidebarView(selection: sidebarSelection, onSearchSelected: {
-                    path = []
-                    sidebarSearchFocusRequested = true
-                })
-                    .frame(width: sidebarWidth)
-                    .modifier(IPadFloatingSurface())
-                    .padding(.top, legacySystemInsets.top + SidebarLayout.outerInset)
-                    .padding(.bottom, legacySystemInsets.bottom + legacyKeyboardOverlap + SidebarLayout.outerInset)
-                    .padding(.leading, SidebarLayout.outerInset)
-            }
-            .overlay(alignment: .bottom) {
-                IPadMainColumnPlayerBar(geometry: mainColumnGeometry)
-                    .padding(.bottom, legacySystemInsets.bottom + legacyKeyboardOverlap)
-            }
-            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-            .onAppear { mainColumnGeometry.update(layout) }
-            .onChange(of: layout) { next in
-                if scenePhase == .active { mainColumnGeometry.update(next) }
-            }
-            .onChange(of: scenePhase) { phase in
-                if phase == .active { mainColumnGeometry.update(layout) }
-            }
-        }
-    }
-    #endif
-
-    #if os(iOS)
     private var splitInterface: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             sidebarColumn
@@ -499,14 +420,10 @@ struct MainWindow: View {
             path = []
             sidebarSearchFocusRequested = true
         })
-        if iPadChrome == .native {
-            sidebar
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar(.hidden, for: .navigationBar)
-                .toolbar(removing: .sidebarToggle)
-        } else {
-            sidebar.navigationSplitViewColumnWidth(min: 300, ideal: 332, max: 360)
-        }
+        sidebar
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar(removing: .sidebarToggle)
     }
     #endif
 
@@ -523,7 +440,6 @@ struct MainWindow: View {
                 }
             }
                 .desktopContentClearance()
-                .legacyIPadContentClearance(geometry: mainColumnGeometry)
                 #if os(iOS)
                 .environment(\.sceneScrollPage, .init(section: selection, path: []))
                 #endif
@@ -536,7 +452,6 @@ struct MainWindow: View {
             path.removeLast()
         })
         #if os(iOS)
-        .ignoresSafeArea(.keyboard, edges: iPadChrome == .legacy ? .bottom : [])
         .environment(\.sceneScrollPage, .init(section: selection, path: []))
         #endif
         .onChange(of: path) { destinations in
@@ -550,7 +465,7 @@ struct MainWindow: View {
         #if os(iOS)
         .onChange(of: path) { destinations in
             if !destinations.isEmpty { sidebarSearchFocusRequested = false }
-            dismissLegacyIPadKeyboard()
+            dismissIPadKeyboard()
             // A popped screen starts at the top on its next visit. Keep the
             // positions of screens still in the stack for back navigation.
             scrollPositions.offsets = scrollPositions.offsets.filter { key, _ in
@@ -563,15 +478,14 @@ struct MainWindow: View {
             if next != .search { sidebarSearchFocusRequested = false }
             // Only an explicit section change clears the detail history.
             #if os(iOS)
-            dismissLegacyIPadKeyboard()
+            dismissIPadKeyboard()
             #endif
             path = []
         }
     }
 
     #if os(iOS)
-    private func dismissLegacyIPadKeyboard() {
-        guard iPadChrome == .legacy else { return }
+    private func dismissIPadKeyboard() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
                                         to: nil, from: nil, for: nil)
     }

@@ -15,12 +15,10 @@ struct ScenePreservingScrollView<Content: View>: View {
     @StateObject private var position: SceneScrollPosition
     @Environment(\.sceneScrollStore) private var scrollStore
     @Environment(\.sceneScrollPage) private var scrollPage
-    @Environment(\.iPadChrome) private var iPadChrome
     @Environment(\.mainColumnGeometry) private var mainColumnGeometry
 
-    private var allowsChromeOverflow: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && !compactWindowLayout && iPadChrome == .legacy && mainColumnGeometry != nil
-    }
+    /// The legacy iPad floating chrome is gone; pages never overflow it now.
+    private var allowsChromeOverflow: Bool { false }
 
     /// iOS 16 drops a finger tap inside a nested horizontal scroll view when
     /// the touch's contact radius (about 30pt on iPad) reaches past the scroll

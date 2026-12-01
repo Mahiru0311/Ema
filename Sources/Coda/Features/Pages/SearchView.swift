@@ -263,10 +263,6 @@ struct SearchView: View {
     @State private var searchKeywords: [String] = []
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
-    #if os(iOS)
-    @Environment(\.iPadChrome) private var iPadChrome
-    #endif
-
     init(query: String, focusRequested: Binding<Bool> = .constant(false)) {
         _focusRequested = focusRequested
         _model = StateObject(wrappedValue: SearchViewModel(query: query))
@@ -277,11 +273,6 @@ struct SearchView: View {
         searchPage
         .onSubmit(of: .search) {
             model.setQuery(searchText)
-            #if os(iOS)
-            if UIDevice.current.userInterfaceIdiom == .pad, iPadChrome == .legacy {
-                searchFocused = false
-            }
-            #endif
         }
         .onChange(of: searchText) { newValue in
             model.setQuery(newValue)
