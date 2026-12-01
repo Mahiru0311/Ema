@@ -482,6 +482,16 @@ struct SearchView: View {
                 }
             }
         }
+        // fix3: a half-visible chip at the edge is the normal state of a
+        // horizontal scroll row, but with no hint it reads as broken layout.
+        // Fade the trailing ~8% so it reads as "scroll for more".
+        .mask {
+            LinearGradient(stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.92),
+                .init(color: .clear, location: 1),
+            ], startPoint: .leading, endPoint: .trailing)
+        }
     }
 
     private var chipsHStack: some View {

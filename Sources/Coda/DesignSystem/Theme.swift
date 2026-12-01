@@ -120,9 +120,10 @@ enum Theme {
             let visibleCount = max(1, Int(ceil((usableWidth + spacing) / (cardSize + spacing))))
             return max(1, (usableWidth - CGFloat(visibleCount - 1) * spacing) / CGFloat(visibleCount))
         }
-        /// Row height for a shelf of cover cards: artwork, then up to two lines
-        /// of title and one of subtitle.
-        static let coverShelfHeight: CGFloat = cardSize + 96
+        /// Row height for a shelf of cover cards: artwork, then up to three
+        /// lines of title and one of subtitle (fix3: two lines truncated
+        /// long playlist titles mid-phrase).
+        static let coverShelfHeight: CGFloat = cardSize + 118
         static let sidebarWidth: CGFloat = 332
         static let playerBarHeight: CGFloat = 64
         static let playerBarHorizontalMargin: CGFloat = 16
@@ -132,6 +133,13 @@ enum Theme {
         static let playerBarBottomMargin: CGFloat = 10
         /// Bottom inset pages need so scrolled content clears the floating bar.
         static var playerChromeClearance: CGFloat { playerBarHeight + playerBarBottomMargin }
+        /// iOS bottom clearance for scrollable pages: mini player (64) + its
+        /// bottom margin (10) + the glass tab bar incl. bottom safe area
+        /// (~68) + breathing margin (8) = 150pt. The 0.3.2 screenshots
+        /// proved tabViewBottomAccessory does NOT expand the content safe
+        /// area, so the old 8pt spacer let the floating chrome cover the
+        /// last rows; this is explicit instead (fix3).
+        static let iOSBottomChromeClearance: CGFloat = playerChromeClearance + 68 + scrollBreathingMargin
         /// Extra breathing margin for scrollable content clearing chrome.
         static let scrollBreathingMargin: CGFloat = 8
 

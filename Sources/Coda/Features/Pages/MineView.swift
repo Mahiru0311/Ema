@@ -59,6 +59,15 @@ struct MineView: View {
     @FocusState private var segmentFilterFocused: Bool
     @State private var totalPlays: Int?
     @State private var totalPlaysKey: String?
+    /// Top safe-area inset, read without wrapping the page in a
+    /// GeometryReader (fix3: that wrapper is what pushed the 0.3.2 header
+    /// ~170pt right). 0 until the reader reports; the fallback below
+    /// covers a reader that never fires.
+    @State private var topSafeArea: CGFloat = 0
+    /// Slow flowing-light phase (MeloX "流动光影背景"); static under
+    /// Reduce Motion.
+    @State private var flowPhase = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// At-top gate for the pull gesture, sampled once per drag (see
     /// PullToZoom.swift).
@@ -178,29 +187,44 @@ struct MineView: View {
     // MARK: - Logged in (single avatar-tinted background, MeloX model)
 
     private var loggedInBody: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .top) {
-                // The page's ONE background: the avatar-tinted layer fills the
-                // whole page and stays fixed while the content scrolls over it.
-                headerBackground
-                ScrollView {
-                    VStack(spacing: 20) {
-                        ScrollTopProbe(minY: $contentTopMinY)
-                        headerContent(topPadding: proxy.safeAreaInsets.top + 16)
-                        statsRow
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.horizontal, 16)
-                        collectionsSection
-                            .padding(.horizontal, 16)
-                        discoverSection
-                            .padding(.horizontal, 16)
-                        shortcutsSection
-                            .padding(.horizontal, 16)
-                        PlayerClearanceSpacer()
-                    }
+        // fix3: plain ZStack, first child an opaque Color that pins the
+        // stack to the proposed (screen) size — exactly the 0.3.1 structure
+        // that rendered centered. The fix2 GeometryReader wrapper plus the
+        // unbounded maxWidth/maxHeight background as first child let the
+        // content lay out ~740pt wide, shifting every centered element
+        // ~170pt right and clipping the avatar and stats card.
+        ZStack(alignment: .top) {
+            Color(.systemBackground)
+            // The page's ONE background: the avatar-tinted layer fills the
+            // whole page and stays fixed while the content scrolls over it.
+            headerBackground
+            ScrollView {
+                VStack(spacing: 20) {
+                    ScrollTopProbe(minY: $contentTopMinY)
+                    headerContent(topPadding: (topSafeArea > 0 ? topSafeArea : 47) + 16)
+                    statsRow
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.horizontal, 16)
+                    collectionsSection
+                        .padding(.horizontal, 16)
+                    discoverSection
+                        .padding(.horizontal, 16)
+                    shortcutsSection
+                        .padding(.horizontal, 16)
+                    PlayerClearanceSpacer()
                 }
-                .pullToZoom(pull: $pull, isAtTop: isAtTopBinding)
-                .scrollEdgeEffectStyle(.soft, for: .top)
+            }
+            .pullToZoom(pull: $pull, isAtTop: isAtTopBinding)
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            // Read-only safe-area probe: a GeometryReader in .background
+            // measures without participating in layout, so it cannot widen
+            // the page the way the fix2 wrapper did.
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { topSafeArea = proxy.safeAreaInsets.top }
+                        .onChange(of: proxy.safeAreaInsets.top) { topSafeArea = $0 }
+                }
             }
         }
         .ignoresSafeArea(edges: .top)
@@ -209,10 +233,10 @@ struct MineView: View {
         .task(id: avatarURL) {
             guard let url = avatarURL else { headerAssets = nil; return }
             let provider = DetailArtworkProvider.shared
-            if let cached = await provider.cachedAssets(for: url) {
+            if let cached = await provider.cachedAssets(for: url, vivid: true) {
                 headerAssets = cached
             } else {
-                headerAssets = await provider.assets(for: url)
+                headerAssets = await provider.assets(for: url, vivid: true)
             }
         }
     }
@@ -229,11 +253,31 @@ struct MineView: View {
                         Image(decorative: blurred, scale: 1)
                             .resizable()
                             .scaledToFill()
-                            .opacity(0.22)
+                            // fix3: 0.22 washed the avatar out; 0.42 lets its
+                            // color actually reach the page.
+                            .opacity(0.42)
+                    }
+                    // fix3: one very slow flowing light (MeloX "流动光影背景"):
+                    // a soft white bloom drifting side to side, 7s cycle,
+                    // opacity 0.05-0.12, frozen under Reduce Motion. No new color.
+                    if !reduceMotion {
+                        Circle()
+                            .fill(.white.opacity(0.08))
+                            .frame(width: 280, height: 280)
+                            .blur(radius: 70)
+                            .offset(x: flowPhase ? 110 : -110, y: -60)
+                            .onAppear {
+                                withAnimation(.linear(duration: 7).repeatForever(autoreverses: true)) {
+                                    flowPhase = true
+                                }
+                            }
                     }
                     LinearGradient(colors: assets.isDark
                         ? [.black.opacity(0.08), .black.opacity(0.24), .black.opacity(0.40)]
-                        : [.white.opacity(0.06), .white.opacity(0.16), .white.opacity(0.30)],
+                        // fix3: the white wash ended at 0.30 — together with
+                        // the 30%-color palette it made the muddy lavender.
+                        // Now it only reaches 0.12, so the tinted color stays.
+                        : [.white.opacity(0.02), .white.opacity(0.06), .white.opacity(0.12)],
                         startPoint: .top, endPoint: .bottom)
                 }
             } else {
@@ -271,6 +315,9 @@ struct MineView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.top, topPadding)
+        // fix3: explicit horizontal bound so the centered header can never
+        // drift with its container again.
+        .padding(.horizontal, 16)
     }
 
     private var avatarView: some View {
@@ -339,7 +386,15 @@ struct MineView: View {
         }
         .padding(.vertical, 14)
         .frame(maxWidth: 340)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        // fix3: ultraThinMaterial on the washed-out lavender background was
+        // only ~10 shades brighter than the page — the card edge vanished.
+        // Opaque secondary background + hairline stroke, same as the
+        // "发现" card, so the card reads against any avatar tint.
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+        )
     }
 
     private func statCell(title: String, value: String, action: @escaping () -> Void) -> some View {
@@ -787,7 +842,10 @@ private struct MineToolbarScheme: ViewModifier {
     let scheme: ColorScheme?
     func body(content: Content) -> some View {
         if let scheme {
-            content.toolbarColorScheme(scheme, for: .navigationBar, .tabBar)
+            // navigationBar only: forcing a scheme on .tabBar drops the
+            // inherited .tint(Theme.accent), so the Mine tab never showed
+            // the red selected state (fix3).
+            content.toolbarColorScheme(scheme, for: .navigationBar)
         } else {
             content
         }

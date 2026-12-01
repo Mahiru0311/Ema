@@ -242,6 +242,9 @@ private struct StandardHomeView: View {
         }
         .loadingCrossfade(model.loadingModules)
         .background(Theme.LikedMusic.background(colorScheme))
+        #if os(iOS)
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        #endif
         .appRootNavigationTitle(String(localized: "推荐"))
         .task(id: likedCoverContext) {
             await loadLikedCovers(context: likedCoverContext)
@@ -668,7 +671,7 @@ struct CoverCardBody: View {
 
             Text(title)
                 .font(Theme.Typography.body.weight(.medium))
-                .lineLimit(2, reservesSpace: reservesTitleSpace)
+                .lineLimit(3, reservesSpace: reservesTitleSpace)
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.leading)
                 .foregroundStyle(.primary)

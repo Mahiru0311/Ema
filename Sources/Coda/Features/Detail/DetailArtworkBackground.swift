@@ -46,13 +46,25 @@ actor DetailArtworkProvider {
         cache.totalCostLimit = 12 * 1_024 * 1_024
         return cache
     }()
+    /// Separate cache for the vivid variant below: same avatar, different mix.
+    private let vividCache: NSCache<NSURL, Box> = {
+        let cache = NSCache<NSURL, Box>()
+        cache.countLimit = 80
+        cache.totalCostLimit = 12 * 1_024 * 1_024
+        return cache
+    }()
 
-    func cachedAssets(for url: URL) -> DetailArtworkAssets? {
-        cache.object(forKey: url as NSURL)?.assets
+    func cachedAssets(for url: URL, vivid: Bool = false) -> DetailArtworkAssets? {
+        (vivid ? vividCache : cache).object(forKey: url as NSURL)?.assets
     }
 
-    func assets(for url: URL) async -> DetailArtworkAssets? {
-        if let cached = cache.object(forKey: url as NSURL) { return cached.assets }
+    /// `vivid` (Mine page only, fix3): keep much more of the avatar's own
+    /// color. The default mix keeps only 30% of a light avatar's color and
+    /// adds 0.658 white, which washes it to muddy lavender (202,211,228 on
+    /// the 0.3.2 screenshot); the vivid mix keeps 55% and adds 0.357 white,
+    /// so the avatar's blue survives. Detail pages keep the default mix.
+    func assets(for url: URL, vivid: Bool = false) async -> DetailArtworkAssets? {
+        if let cached = cachedAssets(for: url, vivid: vivid) { return cached }
         do {
             var requestURL = url
             if url.host?.hasSuffix(".music.126.net") == true,
@@ -88,8 +100,9 @@ actor DetailArtworkProvider {
             let green = Double(pixel[1]) / 255
             let blue = Double(pixel[2]) / 255
             let isDark = red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.52
-            let sourceWeight = isDark ? 0.38 : 0.30
-            let neutral = isDark ? 0.055 * 0.62 : 0.94 * 0.70
+            let sourceWeight = vivid ? (isDark ? 0.50 : 0.55) : (isDark ? 0.38 : 0.30)
+            let neutral = vivid ? (isDark ? 0.055 * 0.40 : 0.94 * 0.38)
+                                : (isDark ? 0.055 * 0.62 : 0.94 * 0.70)
             let blur = CIFilter.gaussianBlur()
             blur.inputImage = image.clampedToExtent()
             blur.radius = 18
@@ -101,7 +114,7 @@ actor DetailArtworkProvider {
                                                    green: green * sourceWeight + neutral,
                                                    blue: blue * sourceWeight + neutral,
                                                    isDark: isDark, blurredImage: blurred)
-            cache.setObject(Box(assets), forKey: url as NSURL,
+            (vivid ? vividCache : cache).setObject(Box(assets), forKey: url as NSURL,
                             cost: blurred.map { $0.width * $0.height * 4 } ?? 0)
             return assets
         } catch {
@@ -157,7 +170,11 @@ struct DetailArtworkBackground: ViewModifier {
                         value: usesArtworkBackground ? palette.background : nil)
             .environment(\.colorScheme, usesArtworkBackground ? (foregroundScheme ?? systemScheme) : systemScheme)
             #if os(iOS)
-            .toolbarColorScheme(usesArtworkBackground ? (foregroundScheme ?? systemScheme) : systemScheme, for: .navigationBar, .tabBar)
+            // navigationBar only: forcing a scheme on .tabBar drops the
+            // inherited .tint(Theme.accent), so Library/Detail tabs never
+            // showed the red selected state (fix3). The status bar only
+            // needs the navigationBar target.
+            .toolbarColorScheme(usesArtworkBackground ? (foregroundScheme ?? systemScheme) : systemScheme, for: .navigationBar)
             #endif
             .task(id: "\(artworkURL ?? ""):\(usesArtworkBackground)") {
                 guard usesArtworkBackground,

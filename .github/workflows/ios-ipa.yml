@@ -7,7 +7,7 @@ name: iOS IPA
 # committed under releases/ by the push script.
 on:
   push:
-    branches: [ema-phase0, ema-phase1, ema-polish, ema-fix1, ema-fix2, main]
+    branches: [ema-phase0, ema-phase1, ema-polish, ema-fix1, ema-fix2, ema-fix3, main]
   workflow_dispatch:
 
 permissions:
@@ -26,7 +26,7 @@ jobs:
 
       - name: Build unsigned iOS IPA
         run: |
-          VERSION="0.3.2"
+          VERSION="0.3.3"
           BUILD_NUMBER=$(git rev-list --count HEAD)
           echo "VERSION=$VERSION BUILD_NUMBER=$BUILD_NUMBER"
           xcodebuild -workspace ios/CodaIOS.xcworkspace -scheme CodaIOS \

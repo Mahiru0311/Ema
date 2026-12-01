@@ -458,9 +458,11 @@ struct PlayerClearanceSpacer: View {
             Color.clear.frame(height: Theme.Layout.scrollBreathingMargin)
         } else {
         #if os(iOS)
-        // On iOS 26+, the native TabView bottom accessory automatically
-        // expands the content safe area insets; keep only the breathing margin.
-        Color.clear.frame(height: Theme.Layout.scrollBreathingMargin)
+        // fix3: the native TabView bottom accessory does NOT expand the
+        // content safe area (0.3.2 screenshots: the mini player and the
+        // glass tab bar covered the last rows). Leave the full floating
+        // chrome height explicitly instead of only the 8pt breathing margin.
+        Color.clear.frame(height: Theme.Layout.iOSBottomChromeClearance)
         #else
         Color.clear.frame(
             height: Theme.Layout.playerChromeClearance + Theme.Layout.scrollBreathingMargin
