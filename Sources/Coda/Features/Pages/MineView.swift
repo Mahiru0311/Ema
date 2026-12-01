@@ -3,13 +3,17 @@ import SwiftUI
 
 /// The Mine tab: Sherry-style profile page (style/layout only, no Sherry code).
 ///
-/// Logged in: immersive avatar-tinted header from the screen top (blurred
-/// avatar + average color, MeloX model): no nav bar, no settings gear. Top
-/// padding 116pt, centered 88pt circular avatar, 20pt bold nickname + VIP
-/// badge (9pt capsule, only when VIP data exists). The header background is
-/// a real image, so pull-to-zoom is visible on it (it was invisible on the
-/// old solid black). The status bar follows the palette via
-/// `.toolbarColorScheme`; with no avatar yet the header falls back to the
+/// Logged in: ONE background for the whole page — the avatar-tinted layer
+/// (blurred avatar + average color, MeloX model), with the content laid
+/// directly on it. There is no white card layer and no fixed 322pt header:
+/// the identity sits on the tinted background, the stats live in one small
+/// `ultraThinMaterial` card (MeloX, maxWidth 340, 30pt dividers, unknown
+/// "—"), then the collections, the "发现" menu group, and the shortcuts.
+/// No nav bar, no settings gear. Top padding is safe area + 16pt, centered
+/// 88pt circular avatar, 20pt bold nickname + VIP badge (9pt capsule, only
+/// when VIP data exists). The background is a real image, so pull-to-zoom is
+/// visible on it. The status bar follows the palette via
+/// `.toolbarColorScheme`; with no avatar yet the page falls back to the
 /// plain system background and the scheme is left alone.
 ///
 /// Logged out: Apple Music-style light page — system large "我的" title,
@@ -17,12 +21,11 @@ import SwiftUI
 /// secondary), then the shortcuts. No fake avatar, no fake 0/0/0/– stats,
 /// no fake playlists; the stats row only renders when logged in, and an
 /// unknown "常听" shows "—", never 0.
-/// - Opaque white card overlapping the header by -24pt, only the top two
-///   corners rounded 28pt, 16pt side margins, 20pt top/bottom padding.
-///   The card itself is NOT glass; glass stays on popups/buttons/Tab Bar.
-/// - Inside the card: a 4-cell stats row (number 17pt semibold + label 12pt,
-///   all local stats), the collections area, and shortcut rows (FM, downloads,
-///   cloud, settings, logout).
+/// - Inside the page: a 4-cell stats card, the collections area, the "发现"
+///   menu group (daily / play ranking / collections), and shortcut rows
+///   (FM, downloads, cloud, settings, logout). Glass stays on
+///   popups/buttons/Tab Bar, not on list rows or cards (except the small
+///   stats card's material and the circular search button).
 ///
 /// Avatar/nickname come from the platform login-time userinfo. For Kugou the
 /// page reads `KugouMusicAuth.shared` directly — NOT the AccountStore
@@ -37,7 +40,6 @@ struct MineView: View {
     @ObservedObject private var kugouAuth = KugouMusicAuth.shared
     @ObservedObject private var recents = SidebarResources.recents
     @Environment(\.openDestination) private var openDestination
-    @Environment(\.colorScheme) private var colorScheme
 
     @State private var pull: CGFloat = 0
     @State private var contentTopMinY: CGFloat = 0
@@ -59,10 +61,8 @@ struct MineView: View {
     @State private var totalPlaysKey: String?
 
     /// At-top gate for the pull gesture, sampled once per drag (see
-    /// PullToZoom.swift). The fixed header slides up by the same amount the
-    /// content has scrolled, so it stays glued behind the header content.
+    /// PullToZoom.swift).
     private var isAtTop: Bool { contentTopMinY >= -20 }
-    private var scrollUp: CGFloat { max(0, -contentTopMinY) }
 
     private var isAtTopBinding: Binding<Bool> {
         Binding(get: { isAtTop }, set: { _ in })
@@ -175,25 +175,33 @@ struct MineView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Logged in (Sherry-style header, palette background)
+    // MARK: - Logged in (single avatar-tinted background, MeloX model)
 
     private var loggedInBody: some View {
-        ZStack(alignment: .top) {
-            Color(.systemBackground)
-            // Avatar-tinted header background (blurred avatar + average
-            // color + readability gradient, same recipe as
-            // DetailArtworkBackground). No avatar yet: plain system
-            // background, not a black slab.
-            headerBackground
-            ScrollView {
-                VStack(spacing: 0) {
-                    ScrollTopProbe(minY: $contentTopMinY)
-                    headerContent
-                    mainCard
-                    PlayerClearanceSpacer()
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                // The page's ONE background: the avatar-tinted layer fills the
+                // whole page and stays fixed while the content scrolls over it.
+                headerBackground
+                ScrollView {
+                    VStack(spacing: 20) {
+                        ScrollTopProbe(minY: $contentTopMinY)
+                        headerContent(topPadding: proxy.safeAreaInsets.top + 16)
+                        statsRow
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.horizontal, 16)
+                        collectionsSection
+                            .padding(.horizontal, 16)
+                        discoverSection
+                            .padding(.horizontal, 16)
+                        shortcutsSection
+                            .padding(.horizontal, 16)
+                        PlayerClearanceSpacer()
+                    }
                 }
+                .pullToZoom(pull: $pull, isAtTop: isAtTopBinding)
+                .scrollEdgeEffectStyle(.soft, for: .top)
             }
-            .pullToZoom(pull: $pull, isAtTop: isAtTopBinding)
         }
         .ignoresSafeArea(edges: .top)
         .toolbar(.hidden, for: .navigationBar)
@@ -209,8 +217,9 @@ struct MineView: View {
         }
     }
 
-    /// Header background that pull-to-zoom can actually scale: a real image,
-    /// not solid black (on which the 1.2x zoom was invisible).
+    /// Full-page avatar-tinted background that pull-to-zoom can actually
+    /// scale: a real image, not solid black (on which the 1.2x zoom was
+    /// invisible). No fixed height: it is the page background, not a header.
     private var headerBackground: some View {
         Group {
             if let assets = headerAssets {
@@ -231,9 +240,8 @@ struct MineView: View {
                 Color(.systemBackground)
             }
         }
-        .frame(height: MineMetrics.headerHeight + PullZoomMetrics.heightGain(for: pull))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .scaleEffect(PullZoomMetrics.scale(for: pull), anchor: .top)
-        .offset(y: -scrollUp)
         .clipped()
     }
 
@@ -243,28 +251,7 @@ struct MineView: View {
 
     // MARK: - Header
 
-    private var headerContent: some View {
-        VStack(spacing: 8) {
-            avatarView
-            HStack(spacing: 6) {
-                Text(displayNickname)
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(headerForeground)
-                    .lineLimit(1)
-                if let badge = vipBadge {
-                    Text(badge)
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Theme.accent, in: Capsule())
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, MineMetrics.headerTopPadding)
-        .padding(.bottom, MineMetrics.headerBottomPadding)
-    }
+    private func headerContent(topPadding: CGFloat) -> some View {
 
     private var avatarView: some View {
         Group {
@@ -314,32 +301,7 @@ struct MineView: View {
         return kugouAuth.vipBadge
     }
 
-    // MARK: - White card
-
-    private var cardBackground: Color {
-        colorScheme == .dark ? Color(uiColor: .secondarySystemBackground) : .white
-    }
-
-    private var mainCard: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            statsRow
-            collectionsSection
-            shortcutsSection
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            UnevenRoundedRectangle(topLeadingRadius: 28, bottomLeadingRadius: 0,
-                                  bottomTrailingRadius: 0, topTrailingRadius: 28,
-                                  style: .continuous)
-                .fill(cardBackground)
-        )
-        .padding(.horizontal, 16)
-        .padding(.top, -24)
-    }
-
-    // MARK: - Stats row (all local stats, no profile API)
+    // MARK: - Stats card (MeloX model: one small material card, not a page layer)
 
     private var likedCount: Int { account.likedTrackIDs.count }
     private var playlistCount: Int { account.userPlaylists.count }
@@ -348,20 +310,27 @@ struct MineView: View {
     private var statsRow: some View {
         HStack(spacing: 0) {
             statCell(title: "我喜欢", value: "\(likedCount)", action: openLiked)
+            Divider().frame(height: 30)
             statCell(title: "歌单", value: "\(playlistCount)", action: openCreatedPlaylists)
+            Divider().frame(height: 30)
             statCell(title: "历史", value: "\(historyCount)", action: openRecents)
+            Divider().frame(height: 30)
             statCell(title: "常听", value: totalPlays.map(String.init) ?? "—", action: openRanking)
         }
+        .padding(.vertical, 14)
+        .frame(maxWidth: 340)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func statCell(title: String, value: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Text(value)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.headline)
+                    .monospacedDigit()
                     .foregroundStyle(.primary)
                 Text(title)
-                    .font(.system(size: 12))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
@@ -515,28 +484,40 @@ struct MineView: View {
             if items.isEmpty {
                 segmentEmptyNote(myPlaylists.isEmpty ? "暂无歌单" : "没有匹配的歌单")
             } else {
-                ForEach(items) { playlistRow($0) }
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    playlistRow(item)
+                        .staggerAppear(index: index)
+                }
             }
         case .subscribed:
             let items = account.subscribedPlaylists.filter { matches($0.name) }
             if items.isEmpty {
                 segmentEmptyNote(account.subscribedPlaylists.isEmpty ? "暂无收藏歌单" : "没有匹配的歌单")
             } else {
-                ForEach(items) { playlistRow($0) }
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    playlistRow(item)
+                        .staggerAppear(index: index)
+                }
             }
         case .albums:
             let items = account.likedAlbums.filter { matches($0.name) }
             if items.isEmpty {
                 segmentEmptyNote(account.likedAlbums.isEmpty ? "还没有收藏专辑" : "没有匹配的专辑")
             } else {
-                ForEach(items) { albumRow($0) }
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    albumRow(item)
+                        .staggerAppear(index: index)
+                }
             }
         case .artists:
             let items = account.likedArtists.filter { matches($0.name) }
             if items.isEmpty {
                 segmentEmptyNote(account.likedArtists.isEmpty ? "还没有收藏歌手" : "没有匹配的歌手")
             } else {
-                ForEach(items) { artistRow($0) }
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    artistRow(item)
+                        .staggerAppear(index: index)
+                }
             }
         }
     }
@@ -582,6 +563,7 @@ struct MineView: View {
             )
         }
         .buttonStyle(.plain)
+        .cardTransitionSource(for: .playlist(playlist.id))
     }
 
     private func albumRow(_ album: AlbumSummary) -> some View {
@@ -617,6 +599,7 @@ struct MineView: View {
             )
         }
         .buttonStyle(.plain)
+        .cardTransitionSource(for: .album(album.id))
     }
 
     private func artistRow(_ artist: ArtistSummary) -> some View {
@@ -644,6 +627,70 @@ struct MineView: View {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(Color.primary.opacity(0.08), lineWidth: 1)
             )
+        }
+        .buttonStyle(.plain)
+        .cardTransitionSource(for: .artist(artist.id))
+    }
+
+    // MARK: - Discover menu (MeloX SettingsHomeSectionCard model)
+
+    /// One new group after the playlists, before the shortcuts. Only rows
+    /// whose SF Symbol is already used somewhere in Ema: `calendar` (daily),
+    /// `chart.bar.xaxis` (play ranking), `star.fill` (collections). No icon
+    /// for 排行榜 could be verified in the codebase, so that row is left out
+    /// rather than invented.
+    private var discoverSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("发现")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+            VStack(spacing: 0) {
+                discoverRow(title: "每日推荐", subtitle: "每日为你推荐", icon: "calendar") {
+                    requireLogin { openDestination(.daily) }
+                }
+                Divider().padding(.leading, 58)
+                if account.provider.supports(.playRanking) {
+                    discoverRow(title: "播放排行", subtitle: "本周 / 总榜", icon: "chart.bar.xaxis") {
+                        requireLogin { openDestination(.playRanking) }
+                    }
+                    Divider().padding(.leading, 58)
+                }
+                discoverRow(title: "我的收藏", subtitle: "歌单 / 专辑 / 歌手汇总", icon: "star.fill") {
+                    requireLogin { openDestination(.collections) }
+                }
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+            )
+        }
+    }
+
+    private func discoverRow(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 13)
+            .frame(minHeight: 68)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -725,14 +772,6 @@ private struct MineToolbarScheme: ViewModifier {
             content
         }
     }
-}
-
-private enum MineMetrics {
-    static let headerTopPadding: CGFloat = 116
-    static let headerBottomPadding: CGFloat = 73
-    /// Fixed header height (~Sherry's 322pt total); the background is now
-    /// the avatar palette, not solid black.
-    static let headerHeight: CGFloat = 322
 }
 
 private enum MineCollectionSegment: String, CaseIterable {
