@@ -2,9 +2,10 @@ import SwiftUI
 
 /// Design tokens: color, radius, spacing, layout metrics.
 enum Theme {
-    /// Ema violet. (Upstream Coda used NetEase red #EC4949.)
-    static let accent = Color(red: 0.486, green: 0.361, blue: 1.0) // #7C5CFF
-    static let accentDeep = Color(red: 0.325, green: 0.251, blue: 0.843) // #5340D7
+    /// Ema red: iOS 26-era Apple Music accent. (Upstream Coda used NetEase
+    /// red #EC4949; Phase 0 used violet #7C5CFF, removed in Phase 1.)
+    static let accent = Color(red: 0.980, green: 0.176, blue: 0.282) // #FA2D48
+    static let accentDeep = Color(red: 0.655, green: 0.122, blue: 0.235) // #A71F3C
 
     /// Shared translucent surface for the iPad navigation and playback bars.
     static let barMaterial: Material = .regular
@@ -24,16 +25,16 @@ enum Theme {
             scheme == .dark ? Color(red: 0.106, green: 0.106, blue: 0.118) : .white
         }
         static func selection(_ scheme: ColorScheme) -> Color {
-            scheme == .dark ? Color(red: 0.13, green: 0.11, blue: 0.22) : Color(red: 0.95, green: 0.94, blue: 1.0)
+            scheme == .dark ? Color(red: 0.22, green: 0.11, blue: 0.13) : Color(red: 1.0, green: 0.94, blue: 0.95)
         }
         static func accent(_ scheme: ColorScheme) -> Color {
-            scheme == .dark ? Color(red: 0.62, green: 0.55, blue: 1.0) : Color(red: 0.42, green: 0.33, blue: 0.85)
+            scheme == .dark ? Color(red: 1.0, green: 0.47, blue: 0.55) : Color(red: 0.85, green: 0.16, blue: 0.25)
         }
         static let cover = Color(red: 0.43, green: 0.43, blue: 0.45)
     }
 
     static let accentGradient = LinearGradient(
-        colors: [Color(red: 0.604, green: 0.525, blue: 1.0), accentDeep],
+        colors: [Color(red: 1.0, green: 0.36, blue: 0.43), accentDeep],
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
 
@@ -43,7 +44,8 @@ enum Theme {
         static let standard: CGFloat = 8
         static let large: CGFloat = 12
         /// Playlist and album covers, matching the home radar cards.
-        static let cover: CGFloat = 22
+        /// iOS 26-era Apple Music uses 12pt cover corners.
+        static let cover: CGFloat = 12
         static let panel: CGFloat = 20
     }
 
