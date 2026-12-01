@@ -328,8 +328,14 @@ private let fluidBackgroundPixelReadbackUnavailable = false
             return Double(total) / Double(a.count)
         }
         func brightness(_ p: [UInt8]) -> Double {
-            let weighted: Double = stride(from: 0, to: p.count, by: 4).reduce(0.0) { total, i in
-                total + Double(p[i]) * 0.114 + Double(p[i + 1]) * 0.587 + Double(p[i + 2]) * 0.299
+            // Plain loop with typed intermediates: Swift 6.2 times out
+            // type-checking the one-line reduce closure (Xcode 26 toolchain).
+            var weighted = 0.0
+            for i in stride(from: 0, to: p.count, by: 4) {
+                let r: Double = Double(p[i]) * 0.114
+                let g: Double = Double(p[i + 1]) * 0.587
+                let b: Double = Double(p[i + 2]) * 0.299
+                weighted += r + g + b
             }
             return weighted / Double(300 * 210)
         }
