@@ -197,6 +197,14 @@ enum AppAnimation {
     static let lyricsOpacity = Animation.easeOut(duration: 0.18)
     /// Page exit step from the same animator.
     static let pageExit = Animation.easeOut(duration: 0.24)
+    /// Page enter step from the same animator: 0.22s with a 0.07s delay.
+    static let pageEnter = Animation.smooth(duration: 0.22).delay(0.07)
+    /// Cover-size change step from the same animator (0.48s smooth).
+    static let artworkResize = Animation.smooth(duration: 0.48)
+    /// Queue opacity step from the same animator: 0.30s, 0.10s delay.
+    static let queueOpacity = Animation.timingCurve(0.42, 0, 0.58, 1, duration: 0.30).delay(0.10)
+    /// Direct (track-change style) switch step from the same animator.
+    static let directAlternate = Animation.smooth(duration: 0.44)
 
     static let staggerDelay = 0.04
     static let maxStaggerDelay = 0.4
@@ -204,9 +212,21 @@ enum AppAnimation {
     static func stagger(for index: Int) -> Double {
         min(Double(index) * staggerDelay, maxStaggerDelay)
     }
+
+    /// Staggered list appearance (Folia model): with Reduce Motion on, the
+    /// stagger and movement degrade to a plain in-place fade (0.14s linear).
+    static func listAppear(for index: Int, reducedMotion: Bool) -> Animation {
+        reducedMotion ? .linear(duration: 0.14) : snappy.delay(stagger(for: index))
+    }
 }
 
 extension View {
+    /// Fade/slide a list row in with the shared stagger; with Reduce Motion
+    /// on it is a plain in-place fade (see AppAnimation.listAppear).
+    func staggerAppear(index: Int) -> some View {
+        modifier(StaggerAppearModifier(index: index))
+    }
+
     /// `scrollClipDisabled` is iOS 17 / macOS 14; both floors are above it.
     func compatScrollClipDisabled() -> some View {
         scrollClipDisabled()
@@ -222,6 +242,19 @@ extension View {
     /// native path; macOS (floor 15.0) keeps the hand-built fallback below 26.
     func compatGlass(interactive: Bool = false, in shape: some Shape) -> some View {
         modifier(CompatibleGlassSurface(shape: shape, interactive: interactive))
+    }
+}
+
+private struct StaggerAppearModifier: ViewModifier {
+    let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(appeared ? 1 : 0)
+            .animation(AppAnimation.listAppear(for: index, reducedMotion: reduceMotion), value: appeared)
+            .onAppear { appeared = true }
     }
 }
 
