@@ -15,7 +15,9 @@ permissions:
 
 jobs:
   build-ipa:
-    runs-on: macos-26
+    # macos-26 (arm64) queue-cancelled both runs at ~15 min with zero steps
+    # on 2026-12-01 (same signature as Phase 0); Intel pool is the fallback.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
