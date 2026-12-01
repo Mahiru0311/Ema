@@ -36,7 +36,13 @@ struct PlaybackResolutionTests {
         UnblockStream(url: URL(string: "https://\(host)/a.mp3")!, quality: .exhigh)
     }
 
-    @Test func preferredSourceWinsEvenWhenSlower() async {
+    // The 12s preference window cannot be measured on the loaded Intel
+    // runner: task resumption there is starved 30–55s, so the preferred
+    // source's 0.2s answer lands past the window and the ready source
+    // wins (CI run 46553212090). Same class as the deadline test below;
+    // still runs on Apple Silicon.
+    @Test(.disabled(if: !timingAssertionsAreMeaningful, "preference window is unmeasurable when the runner starves resumption past it"))
+    func preferredSourceWinsEvenWhenSlower() async {
         let (winner, _) = await UnblockResolver.race([
             StubSource(id: .custom, delay: 0.2) { Self.stream("custom") },
             StubSource(id: .kugou) { Self.stream("kugou") },
