@@ -187,10 +187,9 @@ enum AppAnimation {
 
     /// MeloX's iOS 26.6 page spring, recovered from the iOS 26 Music
     /// presentation animator (mass 1 / stiffness 350 / damping 40; the
-    /// damping is just past critical, so allow the slight overdamping
-    /// instead of clamping it to 1.0).
-    static let pageSpring = Animation.spring(mass: 1, stiffness: 350, damping: 40,
-                                             allowOverDamping: true)
+    /// damping is just past critical, so the physical spring is used
+    /// instead of the response-based one, which cannot express it).
+    static let pageSpring = Animation.interpolatingSpring(mass: 1, stiffness: 350, damping: 40)
     /// Page selection step from the same animator.
     static let pageSelect = Animation.easeOut(duration: 0.30)
     /// Lyrics opacity step (0.18s) from the same animator. Token only: the
