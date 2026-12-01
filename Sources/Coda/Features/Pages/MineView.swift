@@ -51,6 +51,10 @@ struct MineView: View {
     @State private var headerAssets: DetailArtworkAssets?
     @AppStorage("ema.mine.collectionSegment") private var segmentRaw = MineCollectionSegment.playlists.rawValue
     @State private var segmentFilters: [MineCollectionSegment: String] = [:]
+    /// Local-search filter box state (Kumone CloudView model): hidden until
+    /// the circular glass button opens it; the filter itself stays local.
+    @State private var showSegmentSearch = false
+    @FocusState private var segmentFilterFocused: Bool
     @State private var totalPlays: Int?
     @State private var totalPlaysKey: String?
 
@@ -445,27 +449,59 @@ struct MineView: View {
 
     private var collectionsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(segment.title)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.primary)
+            HStack {
+                Text(segment.title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                if !segmentSourceIsEmpty {
+                    Button {
+                        withAnimation(AppAnimation.standard) {
+                            showSegmentSearch.toggle()
+                            segmentFilterFocused = showSegmentSearch
+                        }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.glass)
+                    .clipShape(Circle())
+                    .accessibilityLabel("搜索\(segment.title)")
+                }
+            }
             Picker("收藏", selection: segmentBinding) {
                 ForEach(MineCollectionSegment.allCases, id: \.self) { item in
                     Text(item.rawValue).tag(item)
                 }
             }
             .pickerStyle(.segmented)
-            if !segmentSourceIsEmpty {
+            if showSegmentSearch, !segmentSourceIsEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
                     TextField("搜索\(segment.title)", text: segmentFilterBinding)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($segmentFilterFocused)
+                    Button {
+                        withAnimation(AppAnimation.standard) {
+                            segmentFilters[segment] = ""
+                            showSegmentSearch = false
+                            segmentFilterFocused = false
+                        }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清除并收起搜索")
                 }
                 .font(Theme.Typography.secondary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(Color.primary.opacity(0.06), in: Capsule())
+                .transition(.opacity)
             }
             segmentRows
         }

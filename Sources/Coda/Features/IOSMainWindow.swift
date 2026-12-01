@@ -58,6 +58,7 @@ public struct IOSMainWindow: View {
     @StateObject private var artworkStore = NowPlayingArtworkStore()
     @State private var pendingPlayerDestination: (() -> Void)?
     @Namespace private var nowPlayingTransition
+    @Namespace private var cardTransition
     @Environment(\.colorScheme) private var systemColorScheme
 
     /// The app's intended scheme, read on this ancestor so the search-active
@@ -67,6 +68,10 @@ public struct IOSMainWindow: View {
     }
 
     @State private var selectedTab: IOSTab = .home
+    /// Set when the search tab must take keyboard focus: sidebar entry, or
+    /// tapping the search tab while already on it (ShoutKit reactivation).
+    @State private var searchFocusRequested = false
+    @State private var searchReselectToken = 0
 
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
@@ -80,6 +85,7 @@ public struct IOSMainWindow: View {
     public var body: some View {
         presentationRoot
             .environment(\.nowPlayingTransitionNamespace, nowPlayingTransition)
+            .environment(\.cardTransitionNamespace, cardTransition)
             .modifier(OfflinePlaybackAlert(player: player, onDownloads: { openDestination(.downloaded) }, enabled: !player.showNowPlaying))
             .modifier(MeteredDownloadAlert(enabled: !player.showNowPlaying))
             .environmentObject(player)
@@ -218,22 +224,42 @@ public struct IOSMainWindow: View {
     /// (iOS floor is 26.0; the pre-26 custom tab interface is deleted).
     private var tabInterface: some View {
         iOS26TabView
-            .tabBarMinimizeBehavior(.never)
+            .tabBarMinimizeBehavior(.onScrollDown)
+            .onChange(of: searchReselectToken) { _ in searchFocusRequested = true }
             .modifier(MiniPlayerAccessoryModifier(
                 transitionNamespace: nowPlayingTransition,
                 colorScheme: resolvedColorScheme
             ))
     }
 
+    /// Tab selection that also reports re-taps: tapping the already-selected
+    /// search tab does not change `selectedTab`, so `onChange` would never
+    /// fire; the reselect token is the re-focus signal instead.
+    private var tabSelection: Binding<IOSTab> {
+        Binding(
+            get: { selectedTab },
+            set: { newValue in
+                if newValue == selectedTab, newValue == .search {
+                    searchReselectToken += 1
+                }
+                selectedTab = newValue
+            }
+        )
+    }
+
     private var iOS26TabView: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: tabSelection) {
             Tab("推荐", systemImage: "house", value: .home) {
                 tabStack(.home) { HomeView() }
             }
-            // A regular tab: the search field lives in the page, not the bar,
-            // and the 精选 playlist shelves sit under it.
-            Tab("探索", systemImage: "magnifyingglass", value: .search) {
-                tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
+            // iOS 26 search tab: a standalone circular Liquid Glass island
+            // at the right of the bar; tapping it morphs into the bottom
+            // search field (system behavior, Kumone/ShoutKit model). The
+            // search field itself is `.searchable` in SearchView.
+            Tab(value: .search, role: .search) {
+                tabStack(.search) { SearchView(query: "", focusRequested: $searchFocusRequested).id(account.sessionRevision) }
+            } label: {
+                Label("探索", systemImage: "magnifyingglass")
             }
             Tab("资料库", systemImage: "music.note.list", value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }

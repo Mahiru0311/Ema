@@ -133,6 +133,69 @@ extension Destination {
         guard case .sidebar(let item) = self else { return nil }
         return item
     }
+
+    /// Card-expansion routes only (MeloX model): a tapped card zooms into
+    /// its detail page. Other routes keep the plain push.
+    var cardTransitionID: String? {
+        switch self {
+        case .playlist(let id): return "playlist-\(id)"
+        case .album(let id): return "album-\(id)"
+        case .artist(let id): return "artist-\(id)"
+        default: return nil
+        }
+    }
+}
+
+/// Namespace for card zoom transitions, held by the iOS root view and passed
+/// down through the environment (MeloX `musicNavigationNamespace` model).
+/// Nil on macOS / iPad split view: those paths keep the plain push.
+private struct CardTransitionNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+extension EnvironmentValues {
+    var cardTransitionNamespace: Namespace.ID? {
+        get { self[CardTransitionNamespaceKey.self] }
+        set { self[CardTransitionNamespaceKey.self] = newValue }
+    }
+}
+
+private struct CardTransitionSourceModifier: ViewModifier {
+    let destination: Destination
+    @Environment(\.cardTransitionNamespace) private var namespace
+
+    func body(content: Content) -> some View {
+        if let id = destination.cardTransitionID, let namespace {
+            content.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+private struct CardZoomTransitionModifier: ViewModifier {
+    let destination: Destination
+    @Environment(\.cardTransitionNamespace) private var namespace
+
+    func body(content: Content) -> some View {
+        if let id = destination.cardTransitionID, let namespace {
+            content.navigationTransition(.zoom(sourceID: id, in: namespace))
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Zoom-transition source for a card link (no-op without a namespace).
+    func cardTransitionSource(for destination: Destination) -> some View {
+        modifier(CardTransitionSourceModifier(destination: destination))
+    }
+
+    /// Zoom-transition target for a pushed card-expansion destination.
+    func cardZoomTransition(for destination: Destination) -> some View {
+        modifier(CardZoomTransitionModifier(destination: destination))
+    }
 }
 
 extension Array where Element == Destination {
@@ -155,6 +218,7 @@ struct DestinationsModifier: ViewModifier {
         content.navigationDestination(for: Destination.self) { destination in
             sizedDestinationView(for: destination)
                 .id(destination)
+                .cardZoomTransition(for: destination)
                 #if os(iOS)
                 .environment(\.sceneScrollPage, .init(section: scrollPage?.section ?? .home,
                                                     path: [destination]))

@@ -261,6 +261,7 @@ struct SearchView: View {
     @StateObject private var model: SearchViewModel
     @State private var searchText: String = ""
     @State private var searchKeywords: [String] = []
+    @State private var didInitialSearchFocus = false
     @Namespace private var chipsNamespace
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
@@ -271,7 +272,38 @@ struct SearchView: View {
     }
 
     var body: some View {
-        searchPage
+        searchPageWithSystemSearch
+        .onAppear {
+            // ShoutKit model: entering the search tab should put the keyboard
+            // straight into the search field. First appearance only, so
+            // returning from a pushed destination does not re-raise it;
+            // iPad never auto-focuses (sidebar entry must not raise it).
+            guard !didInitialSearchFocus else { return }
+            didInitialSearchFocus = true
+            #if os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                searchFocused = true
+            }
+            #endif
+        }
+        .task(id: focusRequested) {
+            guard focusRequested else { return }
+            // Only a sidebar click or a search-tab re-tap requests focus.
+            // Consume it once the field is visible so returning from a pushed
+            // destination cannot replay it.
+            await Task.yield()
+            guard !Task.isCancelled, focusRequested else { return }
+            focusRequested = false
+            #if os(iOS)
+            // On iPad, opening Explore must not raise the keyboard; the field
+            // focuses only when tapped.
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                searchFocused = true
+            }
+            #elseif os(macOS)
+            searchFocused = true
+            #endif
+        }
         .onSubmit(of: .search) {
             model.setQuery(searchText)
         }
@@ -302,6 +334,27 @@ struct SearchView: View {
                 ErrorStateView(message: error) { Task { await model.load(tab: model.tab) } }
             }
         }
+    }
+
+    /// System search field (Kumone pairing for `role: .search`): the tab's
+    /// circular glass island morphs into this field. `displayMode: .always`
+    /// because an empty search page has nothing to scroll, so the default
+    /// drawer would keep the field hidden. iPhone binds focus (appear +
+    /// re-tap); iPad leaves focus to the tap, keeping its inline field.
+    @ViewBuilder
+    private var searchPageWithSystemSearch: some View {
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            searchPage
+                .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索歌曲、歌手、专辑、歌单")
+                .searchFocused($searchFocused)
+        } else {
+            searchPage
+                .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索歌曲、歌手、专辑、歌单")
+        }
+        #else
+        searchPage
+        #endif
     }
 
     @ViewBuilder
@@ -356,19 +409,6 @@ struct SearchView: View {
         .compatGlass(in: Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("iPadSearchBar")
-        .task(id: focusRequested) {
-            guard focusRequested else { return }
-            // Only a sidebar click requests focus. Consume it once the field is
-            // visible so returning from a pushed destination cannot replay it.
-            await Task.yield()
-            guard !Task.isCancelled, focusRequested else { return }
-            focusRequested = false
-            #if os(macOS)
-            // On iPad, opening Explore must not raise the keyboard; the field
-            // focuses only when tapped.
-            searchFocused = true
-            #endif
-        }
         .onDisappear { searchFocused = false }
     }
 
@@ -381,7 +421,10 @@ struct SearchView: View {
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 #if os(iOS)
-                if UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled {
+                // iPad keeps the inline field (its toolbar search field is
+                // unavailable from the sidebar); iPhone uses only the system
+                // `.searchable` field the search tab morphs into.
+                if UIDevice.current.userInterfaceIdiom == .pad {
                     inlineSearchField
                         .padding(.horizontal, phoneLayout.contentInset)
                         .pageHeaderTopPadding(8)
@@ -527,6 +570,7 @@ struct SearchView: View {
                                         isLoading: model.isLoadingMoreSongs, error: model.songPageError,
                                         loadMore: { await model.loadMoreSongs() }))
                 }
+                .staggerAppear(index: 0)
             }
             if !model.artists.isEmpty {
                 Shelf(title: "歌手", seeAll: { model.tab = .artists },
@@ -534,6 +578,7 @@ struct SearchView: View {
                       loading: model.horizontalLoading(for: .artists), circularCover: true, cardWidth: 140) { visibleCount in
                     artistCards(model.artists.prefix(visibleCount))
                 }
+                .staggerAppear(index: 1)
             }
             if !model.albums.isEmpty {
                 Shelf(title: "专辑", seeAll: { model.tab = .albums },
@@ -541,6 +586,7 @@ struct SearchView: View {
                       loading: model.horizontalLoading(for: .albums)) { visibleCount in
                     albumCards(model.albums.prefix(visibleCount))
                 }
+                .staggerAppear(index: 2)
             }
             if !model.playlists.isEmpty {
                 Shelf(title: "歌单", seeAll: { model.tab = .playlists },
@@ -548,6 +594,7 @@ struct SearchView: View {
                       loading: model.horizontalLoading(for: .playlists)) { visibleCount in
                     playlistCards(model.playlists.prefix(visibleCount))
                 }
+                .staggerAppear(index: 3)
             }
             if currentEmpty, !model.isLoading {
                 EmptyStateView(icon: "magnifyingglass", title: "没有找到相关结果")
@@ -555,22 +602,26 @@ struct SearchView: View {
             }
         case .songs:
             songResults(model.songs)
+                .staggerAppear(index: 0)
             songPageFooter
         case .artists:
             CardGrid(minWidth: 140, fixedColumnWidth: false) {
                 artistCards(model.artists)
             }
             .padding(.horizontal, Theme.Layout.contentInset)
+            .staggerAppear(index: 0)
         case .albums:
             CardGrid {
                 albumCards(model.albums)
             }
             .padding(.horizontal, Theme.Layout.contentInset)
+            .staggerAppear(index: 0)
         case .playlists:
             CardGrid {
                 playlistCards(model.playlists)
             }
             .padding(.horizontal, Theme.Layout.contentInset)
+            .staggerAppear(index: 0)
         }
     }
 
@@ -591,6 +642,7 @@ struct SearchView: View {
                 .frame(width: 140)
             }
             .buttonStyle(.plain)
+            .cardTransitionSource(for: .artist(artist.id))
         }
     }
 
@@ -604,6 +656,7 @@ struct SearchView: View {
                 )
             }
             .buttonStyle(.plain)
+            .cardTransitionSource(for: .album(album.id))
         }
     }
 
@@ -613,6 +666,7 @@ struct SearchView: View {
                 PlaylistCoverCard(playlist: playlist)
             }
             .buttonStyle(.plain)
+            .cardTransitionSource(for: .playlist(playlist.id))
         }
     }
 }
