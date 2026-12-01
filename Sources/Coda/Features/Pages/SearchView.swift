@@ -261,6 +261,7 @@ struct SearchView: View {
     @StateObject private var model: SearchViewModel
     @State private var searchText: String = ""
     @State private var searchKeywords: [String] = []
+    @Namespace private var chipsNamespace
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
     init(query: String, focusRequested: Binding<Bool> = .constant(false)) {
@@ -352,7 +353,7 @@ struct SearchView: View {
         .padding(.leading, Theme.Spacing.component)
         .padding(.trailing, searchText.isEmpty ? 16 : 4)
         .frame(minHeight: 48)
-        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .compatGlass(in: Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("iPadSearchBar")
         .task(id: focusRequested) {
@@ -425,21 +426,35 @@ struct SearchView: View {
         }
     }
 
-    /// Shared scrolling gives the row room for a finger's contact radius on
-    /// iPadOS 16; the minimum width and spacing keep one finger contact from
-    /// also covering the neighbouring chip, which iOS 16 resolves as no tap.
+    /// Glass chips (ShoutKit pattern): neighbouring capsules share one
+    /// GlassEffectContainer, so the highlight morphs between them. macOS
+    /// below 26 falls back to a plain capsule (see ChipGlassModifier).
     private var keywordChips: some View {
         ScenePreservingScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                ForEach(searchKeywords, id: \.self) { keyword in
-                    Button { applyKeyword(keyword) } label: {
-                        Text(keyword).frame(minWidth: 52)
-                    }
-                    .buttonStyle(.bordered)
+            Group {
+                if #available(iOS 26.0, macOS 26.0, *) {
+                    GlassEffectContainer(spacing: 12) { chipsHStack }
+                } else {
+                    chipsHStack
                 }
             }
-            .padding(.horizontal, Theme.Layout.contentInset)
         }
+    }
+
+    private var chipsHStack: some View {
+        HStack(spacing: 12) {
+            ForEach(searchKeywords, id: \.self) { keyword in
+                Button { applyKeyword(keyword) } label: {
+                    Text(keyword)
+                        .frame(minWidth: 52)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
+                .modifier(ChipGlassModifier(id: keyword, namespace: chipsNamespace))
+            }
+        }
+        .padding(.horizontal, Theme.Layout.contentInset)
     }
 
     /// End text input before replacing the query: an active iPad input
@@ -598,6 +613,25 @@ struct SearchView: View {
                 PlaylistCoverCard(playlist: playlist)
             }
             .buttonStyle(.plain)
+        }
+    }
+}
+
+/// Glass capsule for a search chip on OS 26+; a plain translucent capsule
+/// below 26 (macOS floor is 15.0, so the fallback still matters there).
+private struct ChipGlassModifier: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content
+                .glassEffect(.regular, in: Capsule())
+                .glassEffectID(id, in: namespace)
+        } else {
+            content
+                .background(.primary.opacity(0.06), in: Capsule())
         }
     }
 }

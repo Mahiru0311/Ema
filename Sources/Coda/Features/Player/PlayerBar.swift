@@ -476,6 +476,8 @@ struct PlayerTransportControls: View {
             PlayerPlayPauseButton(isPlaying: player.isPlaying, isLoading: player.showsPlaybackLoading,
                                   size: 40 * glyphScale, width: width / 5, height: height,
                                   action: player.togglePlayPause)
+                // iOS 26-era Apple Music: the play key is a 64pt red circle.
+                .background(Theme.accent, in: Circle())
                 .accessibilityIdentifier("iPadPlayPauseButton")
             PlayerTransportButton(icon: "forward.fill", label: "下一首", size: 28 * glyphScale,
                                   width: width / 5, height: height, action: player.next)
