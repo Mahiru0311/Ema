@@ -63,8 +63,6 @@ struct MineView: View {
     @State private var weekRecords: [PlayRecordItem] = []
     @State private var weekRecordsKey: String?
     @State private var listeningDays: [String: TimeInterval] = [:]
-    /// Palette of this week's most-played cover, for the hero card tint.
-    @State private var topCoverAssets: DetailArtworkAssets?
     /// Animated hero values (counters animate from Double, never from a
     /// String; ring trims 0 -> progress over 1.2s easeInOut).
     @State private var displayedWeekSeconds: Double = 0
@@ -194,7 +192,16 @@ struct MineView: View {
                 VStack(spacing: 20) {
                     ScrollTopProbe(minY: $contentTopMinY)
                     headerContent(topPadding: (topSafeArea > 0 ? topSafeArea : 47) + 16)
-                    statsRow
+                    MineStatsCard(
+                        liked: likedCount,
+                        playlists: playlistCount,
+                        history: historyCount,
+                        totalPlays: totalPlays,
+                        onLiked: { openLiked() },
+                        onPlaylists: { openCreatedPlaylists() },
+                        onHistory: { openRecents() },
+                        onRanking: { openRanking() }
+                    )
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.horizontal, 16)
                     listeningShowcase
@@ -368,45 +375,6 @@ struct MineView: View {
     private var playlistCount: Int { account.userPlaylists.count }
     private var historyCount: Int { recents.value.count }
 
-    private var statsRow: some View {
-        HStack(spacing: 0) {
-            statCell(title: "我喜欢", value: "\(likedCount)", action: openLiked)
-            Divider().frame(height: 30)
-            statCell(title: "歌单", value: "\(playlistCount)", action: openCreatedPlaylists)
-            Divider().frame(height: 30)
-            statCell(title: "历史", value: "\(historyCount)", action: openRecents)
-            Divider().frame(height: 30)
-            statCell(title: "常听", value: totalPlays.map(String.init) ?? "—", action: openRanking)
-        }
-        .padding(.vertical, 14)
-        .frame(maxWidth: 340)
-        // fix3: ultraThinMaterial on the washed-out lavender background was
-        // only ~10 shades brighter than the page — the card edge vanished.
-        // Opaque secondary background + hairline stroke, same as the
-        // "发现" card, so the card reads against any avatar tint.
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-        )
-    }
-
-    private func statCell(title: String, value: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Text(value)
-                    .font(.headline)
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.plain)
-    }
-
     private func requireLogin(_ open: @escaping () -> Void) {
         if account.hasAuthCookie { open() } else { showLogin = true }
     }
@@ -544,203 +512,31 @@ struct MineView: View {
     /// starts with this update.
     private var listeningShowcase: some View {
         VStack(alignment: .leading, spacing: 16) {
-            listeningHero
+            ListeningHeroCard(
+                weekDurationText: Self.formatListeningDuration(displayedWeekSeconds),
+                ringProgress: displayedRingProgress,
+                streakDays: streakDays,
+                last7DayCounts: last7DayCounts,
+                estimatedAllTimeText: estimatedAllTimeSeconds.map { Self.formatListeningDuration($0) }
+            )
+            .onAppear {
+                withAnimation(.easeInOut(duration: 1.2)) {
+                    displayedWeekSeconds = weekSeconds
+                    displayedRingProgress = min(weekSeconds / Self.weeklyGoalSeconds, 1)
+                }
+            }
+            .onChange(of: weekSeconds) { newValue in
+                withAnimation(.easeInOut(duration: 1.2)) {
+                    displayedWeekSeconds = newValue
+                    displayedRingProgress = min(newValue / Self.weeklyGoalSeconds, 1)
+                }
+            }
             if !weekRecords.isEmpty {
-                weekTopSongs
+                WeekTopSongsCard(records: Array(weekRecords.prefix(3))) { openRanking() }
             }
             if !topArtistsByPlays.isEmpty {
-                topArtists
+                TopArtistsCard(entries: topArtistsByPlays)
             }
-        }
-    }
-
-    private var listeningHero: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("本周听歌")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Text(Self.formatListeningDuration(displayedWeekSeconds))
-                        .font(.system(size: 34, weight: .bold))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Text("实际收听时长 · 自本次更新起累计")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                VStack(spacing: 6) {
-                    ZStack {
-                        Circle()
-                            .stroke(Theme.accent.opacity(0.15), lineWidth: 7)
-                        Circle()
-                            .trim(from: 0, to: displayedRingProgress)
-                            .stroke(Theme.accent, style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .animation(.easeInOut(duration: 1.2), value: displayedRingProgress)
-                        Text("\(Int((displayedRingProgress * 100).rounded()))%")
-                            .font(.system(size: 13, weight: .bold))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .foregroundStyle(.primary)
-                    }
-                    .frame(width: 64, height: 64)
-                    Text("目标 7 小时/周")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if streakDays >= 1 {
-                HStack(spacing: 6) {
-                    Image(systemName: "flame.fill")
-                        .foregroundStyle(Theme.accent)
-                    Text("连续听歌 \(streakDays) 天")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Text("每天听满 1 分钟即打卡")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .staggerAppear(index: 1)
-            }
-            // 7-day strip (iKoda "today + week" model, Melodius intensity
-            // buckets): counts per day, accent opacity by intensity.
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .bottom, spacing: 6) {
-                    ForEach(Array(last7DayCounts.enumerated()), id: \.offset) { index, count in
-                        let maxCount = max(last7DayCounts.max() ?? 0, 1)
-                        let fraction = Double(count) / Double(maxCount)
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Theme.accent.opacity(count == 0 ? 0.12 : 0.35 + 0.65 * fraction))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: max(6, 36 * fraction))
-                            .staggerAppear(index: index)
-                    }
-                }
-                .frame(height: 36)
-                Text("最近 7 天播放 · 基于最近 500 条记录")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if let estimated = estimatedAllTimeSeconds, estimated > 0 {
-                Text("全部播放约 \(Self.formatListeningDuration(estimated))（估算）")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("按播放次数 × 歌曲时长估算，切歌、跳过会高估，仅供参考。")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .padding(16)
-        .background {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(Color(.secondarySystemBackground))
-                .overlay {
-                    // Folia "background color comes from the content":
-                    // this week's Top-1 cover tint, accent gradient fallback.
-                    // (Color and LinearGradient are different ShapeStyles,
-                    // so the two branches are spelled out instead of `??`.)
-                    if let tint = topCoverAssets?.background {
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .fill(tint.opacity(0.22))
-                    } else {
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .fill(Theme.accentGradient.opacity(0.22))
-                    }
-                }
-        }
-        .onAppear {
-            withAnimation(.easeInOut(duration: 1.2)) {
-                displayedWeekSeconds = weekSeconds
-                displayedRingProgress = min(weekSeconds / Self.weeklyGoalSeconds, 1)
-            }
-        }
-        .onChange(of: weekSeconds) { newValue in
-            withAnimation(.easeInOut(duration: 1.2)) {
-                displayedWeekSeconds = newValue
-                displayedRingProgress = min(newValue / Self.weeklyGoalSeconds, 1)
-            }
-        }
-    }
-
-    private var weekTopSongs: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { openRanking() } label: {
-                HStack {
-                    Text("本周常听")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .buttonStyle(.plain)
-            ForEach(Array(weekRecords.prefix(3).enumerated()), id: \.element.song.id) { index, record in
-                Button { openRanking() } label: {
-                    HStack(spacing: 12) {
-                        CachedAsyncImage(url: record.song.album.picUrl?.resizedImageURL(88), animated: false)
-                            .frame(width: 44, height: 44)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(record.song.name)
-                                .font(Theme.Typography.cardTitle)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text(record.song.artistNames)
-                                .font(Theme.Typography.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        Text("\(record.playCount) 次")
-                            .font(.footnote)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .staggerAppear(index: index)
-            }
-        }
-    }
-
-    private var topArtists: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("常听歌手")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.primary)
-            ForEach(Array(topArtistsByPlays.enumerated()), id: \.offset) { index, entry in
-                HStack(spacing: 12) {
-                    Text("\(index + 1)")
-                        .font(.system(size: 15, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 24)
-                    Text(entry.name)
-                        .font(Theme.Typography.cardTitle)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Spacer()
-                    Text("\(entry.plays) 次")
-                        .font(.footnote)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
-                .staggerAppear(index: index)
-            }
-            Text("按播放次数聚合")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -780,9 +576,6 @@ struct MineView: View {
             let records = try await PlatformMusicAPI.shared.playRecords(week: true)
             weekRecords = records
             weekRecordsKey = key
-            if let cover = records.first?.song.album.picUrl?.resizedImageURL(320) {
-                topCoverAssets = await DetailArtworkProvider.shared.assets(for: cover)
-            }
         } catch {
             weekRecords = []
         }
