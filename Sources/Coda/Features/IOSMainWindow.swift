@@ -72,6 +72,7 @@ public struct IOSMainWindow: View {
     @State private var homePath: [Destination] = []
     @State private var searchPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
+    @State private var profilePath: [Destination] = []
     @State private var iPadPath: [Destination] = []
 
     public init() {}
@@ -84,7 +85,7 @@ public struct IOSMainWindow: View {
             .environmentObject(player)
             .environmentObject(account)
         .onChange(of: account.sessionRevision) { _ in
-            homePath = []; searchPath = []; libraryPath = []; iPadPath = []
+            homePath = []; searchPath = []; libraryPath = []; profilePath = []; iPadPath = []
         }
             .environmentObject(settings)
             .environmentObject(toasts)
@@ -234,8 +235,11 @@ public struct IOSMainWindow: View {
             Tab("探索", systemImage: "magnifyingglass", value: .search) {
                 tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
             }
-            Tab("我的", systemImage: "person.crop.circle", value: .library) {
+            Tab("资料库", systemImage: "music.note.list", value: .library) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
+            }
+            Tab("我的", systemImage: "person.crop.circle", value: .profile) {
+                tabStack(.profile) { MineView(showLogin: $showLogin) }
             }
         }
     }
@@ -268,6 +272,7 @@ public struct IOSMainWindow: View {
         case .home: return $homePath
         case .search: return $searchPath
         case .library: return $libraryPath
+        case .profile: return $profilePath
         }
     }
 }

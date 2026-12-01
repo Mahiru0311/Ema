@@ -279,12 +279,17 @@ struct MainWindow: View {
             switch selection {
             case .home: return .home
             case .search: return .search
+            case .account: return .profile
             default: return .library
             }
         }, set: { tab in
             if tab == .library {
                 path = []
                 compactLibraryVisible = true
+            } else if tab == .profile {
+                // Compact windows have no Mine tab stack; the account page
+                // in the sidebar is the equivalent destination.
+                selectSidebarItem(.account)
             } else {
                 selectSidebarItem(tab == .home ? .home : .search)
             }

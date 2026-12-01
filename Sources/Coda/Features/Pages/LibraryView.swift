@@ -27,7 +27,7 @@ struct LibraryView: View {
             }
         }
         .textCase(nil)
-        .appRootNavigationTitle(String(localized: "我的"))
+        .appRootNavigationTitle(String(localized: "资料库"))
         .panelRefresh(key: "ios-library:\(account.sessionRevision):\(account.libraryRevision):\(SidebarResources.playbackRevision)") { force in
             await account.refreshLibrary(force: force)
             if account.provider.supports(.collectionArtists) { await account.refreshSublists(force: force) }
