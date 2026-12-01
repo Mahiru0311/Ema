@@ -252,6 +252,26 @@ struct MineView: View {
     // MARK: - Header
 
     private func headerContent(topPadding: CGFloat) -> some View {
+        VStack(spacing: 8) {
+            avatarView
+            HStack(spacing: 6) {
+                Text(displayNickname)
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(headerForeground)
+                    .lineLimit(1)
+                if let badge = vipBadge {
+                    Text(badge)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Theme.accent, in: Capsule())
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, topPadding)
+    }
 
     private var avatarView: some View {
         Group {
