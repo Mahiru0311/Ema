@@ -31,6 +31,9 @@ struct ProfileDetailPage<Content: View>: View {
                 content()
             }
         }
+        #if os(iOS)
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        #endif
         .modifier(DetailArtworkBackground(artworkURL: artworkBackdropURL,
                                          enabled: usesArtworkBackdrop))
     }

@@ -85,26 +85,15 @@ struct LibraryView: View {
 
     private var phonePage: some View {
         ProfileDetailPage() {
-            if let profile = account.profile {
-                PlaylistDetailHero(
-                    artworkURL: profile.avatarUrl,
-                    title: profile.nickname,
-                    subtitle: profileSubtitle,
-                    avatarURL: nil,
-                    metadataText: profileMetadata,
-                    circularArtwork: true, showsAvatar: false
-                ) {
-                    profileActions
-                }
-            } else if account.hasAuthCookie {
-                // Logged in, profile still loading: never show the login CTA.
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text("正在加载资料…")
-                        .font(Theme.Typography.secondary)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, minHeight: 300)
+            if account.hasAuthCookie {
+                // Tool page, not a profile page: no hero, no avatar, no black
+                // primary button, no "..." menu (Apple Music Library / Kumone
+                // model). The hero's targets move, they are not deleted:
+                // 最近播放 + 我的下载 live here; 我的收藏 / 播放排行 live in
+                // Mine's Discover menu; 云盘 stays in Mine's shortcuts;
+                // 退出登录 stays only in Mine.
+                localShortcutsSection(alwaysShowRecents: true)
+                    .staggerAppear(index: 0)
             } else {
                 loggedOutLibrary
             }
@@ -125,6 +114,7 @@ struct LibraryView: View {
                 }
                 .padding(.horizontal, 16)
                 playlistShelf(phoneCreatedPlaylists)
+                    .staggerAppear(index: 1)
                 if account.provider.supports(.playlistSubscriptions) || !account.subscribedPlaylists.isEmpty {
                     SectionHeader(title: "收藏的歌单", action: {
                         openDestination(.librarySection(.subscribedPlaylists))
@@ -133,6 +123,7 @@ struct LibraryView: View {
                         emptyNote("暂无收藏歌单").padding(.horizontal, 16)
                     } else {
                         playlistShelf(account.subscribedPlaylists)
+                            .staggerAppear(index: 2)
                     }
                 }
                 if account.provider.supports(.collectionAlbums) || !account.likedAlbums.isEmpty {
@@ -149,8 +140,10 @@ struct LibraryView: View {
                                               title: album.name, subtitle: album.artistName)
                             }
                             .buttonStyle(.interactiveCard)
+                            .cardTransitionSource(for: .album(album.id))
                         }
                     }
+                    .staggerAppear(index: 3)
                     }
                 }
                 if account.provider.supports(.collectionArtists) || !account.likedArtists.isEmpty {
@@ -166,8 +159,10 @@ struct LibraryView: View {
                                 ProfileDetailArtistCardBody(artist: artist)
                             }
                             .buttonStyle(.interactiveCard)
+                            .cardTransitionSource(for: .artist(artist.id))
                         }
                     }
+                    .staggerAppear(index: 4)
                     }
                 }
             }
@@ -196,6 +191,10 @@ struct LibraryView: View {
     }
 
     private var localContentSection: some View {
+        localShortcutsSection(alwaysShowRecents: false)
+    }
+
+    private func localShortcutsSection(alwaysShowRecents: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("本机内容")
                 .font(.system(size: 17, weight: .semibold))
@@ -204,7 +203,7 @@ struct LibraryView: View {
                 localRow(title: "我的下载", icon: "arrow.down.circle") {
                     openDestination(.downloaded)
                 }
-                if !recents.value.isEmpty {
+                if alwaysShowRecents || !recents.value.isEmpty {
                     Divider()
                     localRow(title: "最近播放", icon: "clock") {
                         openDestination(.recents)
@@ -245,10 +244,6 @@ struct LibraryView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private var profileSubtitle: String {
-        account.provider.name
     }
 
     private var profileMetadata: String {
@@ -457,6 +452,7 @@ struct LibraryView: View {
                     PlaylistCoverCard(playlist: playlist, subtitle: "\(playlist.trackCount) 首")
                 }
                 .buttonStyle(.interactiveCard)
+                .cardTransitionSource(for: .playlist(playlist.id))
             }
         }
         .padding(.vertical, 8)
