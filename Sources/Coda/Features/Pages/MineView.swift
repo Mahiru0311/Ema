@@ -685,7 +685,7 @@ struct MineView: View {
             ForEach(Array(weekRecords.prefix(3).enumerated()), id: \.element.song.id) { index, record in
                 Button { openRanking() } label: {
                     HStack(spacing: 12) {
-                        CachedAsyncImage(url: record.song.picUrl?.resizedImageURL(88), animated: false)
+                        CachedAsyncImage(url: record.song.album.picUrl?.resizedImageURL(88), animated: false)
                             .frame(width: 44, height: 44)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
@@ -780,7 +780,7 @@ struct MineView: View {
             let records = try await PlatformMusicAPI.shared.playRecords(week: true)
             weekRecords = records
             weekRecordsKey = key
-            if let cover = records.first?.song.picUrl.flatMap(URL.init(string:)) {
+            if let cover = records.first?.song.album.picUrl?.resizedImageURL(320) {
                 topCoverAssets = await DetailArtworkProvider.shared.assets(for: cover)
             }
         } catch {
