@@ -3,9 +3,20 @@ import SwiftUI
 
 /// The Mine tab: Sherry-style profile page (style/layout only, no Sherry code).
 ///
-/// - Immersive black header from the screen top: no "我的" big title, no nav
-///   bar, no settings gear. Top padding 116pt, centered 88pt circular avatar,
-///   20pt bold nickname + VIP badge (9pt capsule, only when VIP data exists).
+/// Logged in: immersive avatar-tinted header from the screen top (blurred
+/// avatar + average color, MeloX model): no nav bar, no settings gear. Top
+/// padding 116pt, centered 88pt circular avatar, 20pt bold nickname + VIP
+/// badge (9pt capsule, only when VIP data exists). The header background is
+/// a real image, so pull-to-zoom is visible on it (it was invisible on the
+/// old solid black). The status bar follows the palette via
+/// `.toolbarColorScheme`; with no avatar yet the header falls back to the
+/// plain system background and the scheme is left alone.
+///
+/// Logged out: Apple Music-style light page — system large "我的" title,
+/// a centered `ContentUnavailableView` login card (Kugou primary, Qishui
+/// secondary), then the shortcuts. No fake avatar, no fake 0/0/0/– stats,
+/// no fake playlists; the stats row only renders when logged in, and an
+/// unknown "常听" shows "—", never 0.
 /// - Opaque white card overlapping the header by -24pt, only the top two
 ///   corners rounded 28pt, 16pt side margins, 20pt top/bottom padding.
 ///   The card itself is NOT glass; glass stays on popups/buttons/Tab Bar.
@@ -31,6 +42,13 @@ struct MineView: View {
     @State private var pull: CGFloat = 0
     @State private var contentTopMinY: CGFloat = 0
     @State private var showSettings = false
+    /// Which provider the login card asks for. The card names its provider
+    /// explicitly (Kugou primary, Qishui secondary) instead of going through
+    /// the current-provider `showLogin` sheet.
+    @State private var loginProvider: MusicProvider?
+    /// Avatar palette for the logged-in header (MeloX model): blurred avatar
+    /// + average color, driving the header background and the status bar.
+    @State private var headerAssets: DetailArtworkAssets?
     @AppStorage("ema.mine.collectionSegment") private var segmentRaw = MineCollectionSegment.playlists.rawValue
     @State private var segmentFilters: [MineCollectionSegment: String] = [:]
     @State private var totalPlays: Int?
@@ -67,28 +85,13 @@ struct MineView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Color(.systemBackground)
-            // Fixed black header background, pinned to the screen top. It
-            // grows with the pull and slides up as the card scrolls over it.
-            // The scale is invisible on solid black; it is here so the shared
-            // pull metrics apply in one place if a wallpaper is ever added.
-            Color.black
-                .frame(height: MineMetrics.headerHeight + PullZoomMetrics.heightGain(for: pull))
-                .scaleEffect(PullZoomMetrics.scale(for: pull), anchor: .top)
-                .offset(y: -scrollUp)
-            ScrollView {
-                VStack(spacing: 0) {
-                    ScrollTopProbe(minY: $contentTopMinY)
-                    headerContent
-                    mainCard
-                    PlayerClearanceSpacer()
-                }
+        Group {
+            if account.hasAuthCookie {
+                loggedInBody
+            } else {
+                loggedOutBody
             }
-            .pullToZoom(pull: $pull, isAtTop: isAtTopBinding)
         }
-        .ignoresSafeArea(edges: .top)
-        .toolbar(.hidden, for: .navigationBar)
         .panelRefresh(key: "ios-mine:\(account.sessionRevision):\(account.libraryRevision)") { force in
             await account.refreshLibrary(force: force)
             if account.provider.supports(.collectionArtists) { await account.refreshSublists(force: force) }
@@ -112,7 +115,123 @@ struct MineView: View {
                 openDestination(destination)
             })
         }
+        .sheet(item: $loginProvider) { provider in
+            PlatformLoginSheet(provider: provider)
+                .environmentObject(account)
+        }
     }
+
+    // MARK: - Logged out (Apple Music-style light page, no black header)
+
+    /// No fake avatar, no fake stats, no fake playlists: a centered login
+    /// card (MeloX's `ContentUnavailableView` login state) + the shortcuts
+    /// that work without an account. The large "我的" title is the system
+    /// one, so the status bar follows the system background for free.
+    private var loggedOutBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                loginCard
+                    .padding(.top, 32)
+                VStack(spacing: 0) {
+                    shortcutsSection
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color(.secondarySystemBackground))
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 24)
+                .padding(.bottom, 16)
+                PlayerClearanceSpacer()
+            }
+        }
+        .appRootNavigationTitle(String(localized: "我的"))
+    }
+
+    private var loginCard: some View {
+        ContentUnavailableView {
+            Label("登录后同步你的音乐", systemImage: "person.crop.circle.badge.exclamationmark")
+        } description: {
+            Text("登录酷狗音乐，同步云端歌单、我喜欢和听歌排行；登录汽水音乐，同步抖音收藏的音乐。")
+                .frame(maxWidth: 300)
+        } actions: {
+            Button("登录酷狗音乐") { loginProvider = .kugou }
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: 328, minHeight: 50)
+            Button("登录汽水音乐") { loginProvider = .qishui }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Logged in (Sherry-style header, palette background)
+
+    private var loggedInBody: some View {
+        ZStack(alignment: .top) {
+            Color(.systemBackground)
+            // Avatar-tinted header background (blurred avatar + average
+            // color + readability gradient, same recipe as
+            // DetailArtworkBackground). No avatar yet: plain system
+            // background, not a black slab.
+            headerBackground
+            ScrollView {
+                VStack(spacing: 0) {
+                    ScrollTopProbe(minY: $contentTopMinY)
+                    headerContent
+                    mainCard
+                    PlayerClearanceSpacer()
+                }
+            }
+            .pullToZoom(pull: $pull, isAtTop: isAtTopBinding)
+        }
+        .ignoresSafeArea(edges: .top)
+        .toolbar(.hidden, for: .navigationBar)
+        .modifier(MineToolbarScheme(scheme: headerAssets.map { $0.isDark ? .dark : .light }))
+        .task(id: avatarURL) {
+            guard let url = avatarURL else { headerAssets = nil; return }
+            let provider = DetailArtworkProvider.shared
+            if let cached = await provider.cachedAssets(for: url) {
+                headerAssets = cached
+            } else {
+                headerAssets = await provider.assets(for: url)
+            }
+        }
+    }
+
+    /// Header background that pull-to-zoom can actually scale: a real image,
+    /// not solid black (on which the 1.2x zoom was invisible).
+    private var headerBackground: some View {
+        Group {
+            if let assets = headerAssets {
+                ZStack {
+                    assets.background
+                    if let blurred = assets.blurredImage {
+                        Image(decorative: blurred, scale: 1)
+                            .resizable()
+                            .scaledToFill()
+                            .opacity(0.22)
+                    }
+                    LinearGradient(colors: assets.isDark
+                        ? [.black.opacity(0.08), .black.opacity(0.24), .black.opacity(0.40)]
+                        : [.white.opacity(0.06), .white.opacity(0.16), .white.opacity(0.30)],
+                        startPoint: .top, endPoint: .bottom)
+                }
+            } else {
+                Color(.systemBackground)
+            }
+        }
+        .frame(height: MineMetrics.headerHeight + PullZoomMetrics.heightGain(for: pull))
+        .scaleEffect(PullZoomMetrics.scale(for: pull), anchor: .top)
+        .offset(y: -scrollUp)
+        .clipped()
+    }
+
+    /// Nickname/avatar foreground follows the palette: white on a dark
+    /// avatar tint, primary on a light one (or on the plain fallback).
+    private var headerForeground: Color { (headerAssets?.isDark ?? false) ? .white : .primary }
 
     // MARK: - Header
 
@@ -122,7 +241,7 @@ struct MineView: View {
             HStack(spacing: 6) {
                 Text(displayNickname)
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(headerForeground)
                     .lineLimit(1)
                 if let badge = vipBadge {
                     Text(badge)
@@ -155,10 +274,10 @@ struct MineView: View {
 
     private var avatarPlaceholder: some View {
         ZStack {
-            Circle().fill(Color.white.opacity(0.16))
+            Circle().fill(headerForeground.opacity(0.16))
             Image(systemName: "person.fill")
                 .font(.system(size: 40))
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(headerForeground.opacity(0.7))
         }
     }
 
@@ -196,11 +315,7 @@ struct MineView: View {
     private var mainCard: some View {
         VStack(alignment: .leading, spacing: 20) {
             statsRow
-            if account.hasAuthCookie {
-                collectionsSection
-            } else {
-                loginPlaceholder
-            }
+            collectionsSection
             shortcutsSection
         }
         .padding(.horizontal, 16)
@@ -227,7 +342,7 @@ struct MineView: View {
             statCell(title: "我喜欢", value: "\(likedCount)", action: openLiked)
             statCell(title: "歌单", value: "\(playlistCount)", action: openCreatedPlaylists)
             statCell(title: "历史", value: "\(historyCount)", action: openRecents)
-            statCell(title: "常听", value: totalPlays.map(String.init) ?? "–", action: openRanking)
+            statCell(title: "常听", value: totalPlays.map(String.init) ?? "—", action: openRanking)
         }
     }
 
@@ -493,30 +608,6 @@ struct MineView: View {
         .buttonStyle(.plain)
     }
 
-    private var loginPlaceholder: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("我的歌单")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.primary)
-            Button { showLogin = true } label: {
-                Text("登录\(account.provider.name)后可同步云端歌单")
-                    .font(Theme.Typography.secondary)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(Color.primary.opacity(0.04))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
     // MARK: - Shortcuts (FM / downloads / cloud / settings / logout)
 
     private var shortcutsSection: some View {
@@ -552,7 +643,7 @@ struct MineView: View {
                             .font(Theme.Typography.body)
                         Spacer()
                     }
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 12)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -575,17 +666,32 @@ struct MineView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 12)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 }
 
+/// Status-bar scheme follows the avatar palette (MeloX's
+/// `.toolbarColorScheme(palette, for: .navigationBar, .tabBar)`). No palette
+/// yet (no avatar): leave the scheme alone instead of forcing one.
+private struct MineToolbarScheme: ViewModifier {
+    let scheme: ColorScheme?
+    func body(content: Content) -> some View {
+        if let scheme {
+            content.toolbarColorScheme(scheme, for: .navigationBar, .tabBar)
+        } else {
+            content
+        }
+    }
+}
+
 private enum MineMetrics {
     static let headerTopPadding: CGFloat = 116
     static let headerBottomPadding: CGFloat = 73
-    /// Fixed black header height (~Sherry's 322pt total).
+    /// Fixed header height (~Sherry's 322pt total); the background is now
+    /// the avatar palette, not solid black.
     static let headerHeight: CGFloat = 322
 }
 

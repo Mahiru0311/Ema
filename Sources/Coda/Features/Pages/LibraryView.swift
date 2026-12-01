@@ -6,6 +6,7 @@ struct LibraryView: View {
     @Binding var showLogin: Bool
     @Environment(\.openDestination) private var openDestination
     @EnvironmentObject private var account: AccountStore
+    @ObservedObject private var recents = SidebarResources.recents
     @State private var showSettings = false
     @State private var showNewPlaylist = false
     @State private var newPlaylistName = ""
@@ -95,16 +96,17 @@ struct LibraryView: View {
                 ) {
                     profileActions
                 }
-            } else {
-                PlaylistDetailHero(artworkURL: nil, title: String(localized: "我的"),
-                                        subtitle: String(localized: "登录\(account.provider.name)"), avatarURL: nil,
-                                        metadataText: String(localized: "同步我喜欢的音乐、歌单与收藏"),
-                                        circularArtwork: true, showsAvatar: false) {
-                    VStack(spacing: 16) {
-                        Button("登录\(account.provider.name)") { showLogin = true }
-                        profileActions
-                    }
+            } else if account.hasAuthCookie {
+                // Logged in, profile still loading: never show the login CTA.
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text("正在加载资料…")
+                        .font(Theme.Typography.secondary)
+                        .foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity, minHeight: 300)
+            } else {
+                loggedOutLibrary
             }
             if account.hasAuthCookie {
                 HStack {
@@ -171,6 +173,74 @@ struct LibraryView: View {
             }
             PlayerClearanceSpacer()
         }
+    }
+
+    /// Logged out: no giant grey hero disc, no black "最近" pill, no "…"
+    /// menu, no fake stats. A system empty state with a single login CTA,
+    /// then the local content that works without an account (ShoutKit: only
+    /// render groups that have content).
+    private var loggedOutLibrary: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ContentUnavailableView {
+                Label("登录\(account.provider.name)", systemImage: "person.crop.circle.badge.exclamationmark")
+            } description: {
+                Text("同步我喜欢的音乐、歌单与收藏")
+            } actions: {
+                Button("登录\(account.provider.name)") { showLogin = true }
+                    .buttonStyle(.borderedProminent)
+                    .frame(maxWidth: 328, minHeight: 50)
+            }
+            .frame(maxWidth: .infinity, minHeight: 380)
+            localContentSection
+        }
+    }
+
+    private var localContentSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("本机内容")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
+            VStack(spacing: 0) {
+                localRow(title: "我的下载", icon: "arrow.down.circle") {
+                    openDestination(.downloaded)
+                }
+                if !recents.value.isEmpty {
+                    Divider()
+                    localRow(title: "最近播放", icon: "clock") {
+                        openDestination(.recents)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(.secondarySystemBackground))
+            )
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
+    }
+
+    private func localRow(title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 20))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 28)
+                Text(title)
+                    .font(Theme.Typography.body)
+                    .foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var profileSubtitle: String {
