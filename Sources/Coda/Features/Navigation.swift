@@ -178,11 +178,17 @@ private struct CardZoomTransitionModifier: ViewModifier {
     @Environment(\.cardTransitionNamespace) private var namespace
 
     func body(content: Content) -> some View {
+        #if os(iOS)
+        // `.zoom` is iOS-only: the same transition is unavailable on macOS,
+        // where the destination keeps the plain push.
         if let id = destination.cardTransitionID, let namespace {
             content.navigationTransition(.zoom(sourceID: id, in: namespace))
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }
 
