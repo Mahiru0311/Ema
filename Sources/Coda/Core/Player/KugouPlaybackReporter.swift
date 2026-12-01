@@ -124,6 +124,11 @@ final class KugouPlaybackReporter {
         guard active.queuedStart, binding() == active.binding else { return }
         let milliseconds = Int(min(active.accumulator.seconds * 1000, Double(Int.max / 2)))
         guard milliseconds > 0 else { return }
+        // fix3: the session's real listened seconds also feed the local
+        // daily record (ListeningStatsStore) — the only true listening-time
+        // source Ema has. Attributed to the day the session started on;
+        // history before v0.3.3 cannot be backfilled.
+        ListeningStatsStore.shared.record(seconds: active.accumulator.seconds, on: active.startedAt)
         enqueue(active) { [weak self] in
             do {
                 try await active.transport.end(active.song.mixSongID, milliseconds, completed)

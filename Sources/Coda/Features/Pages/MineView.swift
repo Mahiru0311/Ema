@@ -21,11 +21,15 @@ import SwiftUI
 /// secondary), then the shortcuts. No fake avatar, no fake 0/0/0/– stats,
 /// no fake playlists; the stats row only renders when logged in, and an
 /// unknown "常听" shows "—", never 0.
-/// - Inside the page: a 4-cell stats card, the collections area, the "发现"
-///   menu group (daily / play ranking / collections), and shortcut rows
-///   (FM, downloads, cloud, settings, logout). Glass stays on
-///   popups/buttons/Tab Bar, not on list rows or cards (except the small
-///   stats card's material and the circular search button).
+/// - Inside the page: a 4-cell stats card, the listening showcase (fix3:
+///   weekly true listening time from the local daily record, this week's
+///   top songs/artists from the Kugou ranking, a 7-day bar strip from the
+///   recent 500 plays, and a "today" closing row — playlists live in
+///   Library now, so Mine shows no playlist list), the "发现" menu group
+///   (daily / play ranking / collections), and shortcut rows (FM, downloads,
+///   cloud, settings, logout). Glass stays on popups/buttons/Tab Bar, not
+///   on list rows or cards (except the small stats card's material and the
+///   circular search button).
 ///
 /// Avatar/nickname come from the platform login-time userinfo. For Kugou the
 /// page reads `KugouMusicAuth.shared` directly — NOT the AccountStore
@@ -51,14 +55,20 @@ struct MineView: View {
     /// Avatar palette for the logged-in header (MeloX model): blurred avatar
     /// + average color, driving the header background and the status bar.
     @State private var headerAssets: DetailArtworkAssets?
-    @AppStorage("ema.mine.collectionSegment") private var segmentRaw = MineCollectionSegment.playlists.rawValue
-    @State private var segmentFilters: [MineCollectionSegment: String] = [:]
-    /// Local-search filter box state (Kumone CloudView model): hidden until
-    /// the circular glass button opens it; the filter itself stays local.
-    @State private var showSegmentSearch = false
-    @FocusState private var segmentFilterFocused: Bool
     @State private var totalPlays: Int?
     @State private var totalPlaysKey: String?
+    /// fix3 showcase data (all real, nothing invented): this week's Kugou
+    /// ranking, and the local daily listening record (true seconds,
+    /// accumulated from v0.3.3 on — see ListeningStatsStore).
+    @State private var weekRecords: [PlayRecordItem] = []
+    @State private var weekRecordsKey: String?
+    @State private var listeningDays: [String: TimeInterval] = [:]
+    /// Palette of this week's most-played cover, for the hero card tint.
+    @State private var topCoverAssets: DetailArtworkAssets?
+    /// Animated hero values (counters animate from Double, never from a
+    /// String; ring trims 0 -> progress over 1.2s easeInOut).
+    @State private var displayedWeekSeconds: Double = 0
+    @State private var displayedRingProgress: Double = 0
     /// Top safe-area inset, read without wrapping the page in a
     /// GeometryReader (fix3: that wrapper is what pushed the 0.3.2 header
     /// ~170pt right). 0 until the reader reports; the fallback below
@@ -77,26 +87,6 @@ struct MineView: View {
         Binding(get: { isAtTop }, set: { _ in })
     }
 
-    private var segment: MineCollectionSegment {
-        MineCollectionSegment(rawValue: segmentRaw) ?? .playlists
-    }
-
-    private var segmentBinding: Binding<MineCollectionSegment> {
-        Binding(
-            get: { segment },
-            set: { newValue in
-                withAnimation(AppAnimation.pageSpring) { segmentRaw = newValue.rawValue }
-            }
-        )
-    }
-
-    private var segmentFilterBinding: Binding<String> {
-        Binding(
-            get: { segmentFilters[segment] ?? "" },
-            set: { segmentFilters[segment] = $0 }
-        )
-    }
-
     var body: some View {
         Group {
             if account.hasAuthCookie {
@@ -112,6 +102,8 @@ struct MineView: View {
         .task(id: account.sessionRevision) {
             await loadRecents()
             await loadTotalPlays()
+            await loadWeekRanking()
+            listeningDays = ListeningStatsStore.shared.load()
         }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
@@ -205,9 +197,11 @@ struct MineView: View {
                     statsRow
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.horizontal, 16)
-                    collectionsSection
+                    listeningShowcase
                         .padding(.horizontal, 16)
                     discoverSection
+                        .padding(.horizontal, 16)
+                    todayFooter
                         .padding(.horizontal, 16)
                     shortcutsSection
                         .padding(.horizontal, 16)
@@ -462,249 +456,336 @@ struct MineView: View {
         guard totalPlaysKey != key else { return }
         do {
             let records = try await PlatformMusicAPI.shared.playRecords(week: false)
+            allTimeRecords = records
             totalPlays = records.reduce(0) { $0 + $1.playCount }
             totalPlaysKey = key
         } catch {
+            allTimeRecords = []
             totalPlays = nil
         }
     }
 
-    // MARK: - Collections (segmented, per-segment search, remembers last)
+    // MARK: - Listening showcase (fix3)
 
-    private var myPlaylists: [PlaylistSummary] {
-        guard let liked = account.likedSongsPlaylist else { return account.createdPlaylists }
-        return [liked] + account.createdPlaylists.filter { $0.id != liked.id }
+    /// Weekly goal for the hero ring (MeloX model: a visible target beats a
+    /// bare number). 7 hours a week.
+    private static let weeklyGoalSeconds: TimeInterval = 7 * 3600
+
+    /// True listened seconds this week (local daily record, from v0.3.3 on).
+    private var weekSeconds: TimeInterval {
+        ListeningStatsStore.seconds(inLastDays: 7, of: listeningDays)
     }
 
-    private var segmentSourceIsEmpty: Bool {
-        switch segment {
-        case .playlists: return myPlaylists.isEmpty
-        case .subscribed: return account.subscribedPlaylists.isEmpty
-        case .albums: return account.likedAlbums.isEmpty
-        case .artists: return account.likedArtists.isEmpty
+    private var streakDays: Int {
+        ListeningStatsStore.streakDays(in: listeningDays)
+    }
+
+    /// Estimated all-time listening: sum of ranking playCount x song
+    /// duration. Melodius is explicit that real listening time is actual
+    /// milliseconds played, not duration sums — this is shown ONLY with the
+    /// "估算" label and a footnote saying skips inflate it.
+    private var estimatedAllTimeSeconds: TimeInterval? {
+        guard let totalPlays, totalPlays > 0 else { return nil }
+        // Reuse the all-time records loaded for totalPlays when available;
+        // totalPlays itself is the sum of those same records' playCounts.
+        return allTimeRecords.reduce(0) { $0 + TimeInterval($1.playCount) * $1.song.duration }
+    }
+
+    @State private var allTimeRecords: [PlayRecordItem] = []
+
+    /// Today, from the recent-500 plays (true count; minutes estimated
+    /// from durations unless the local record already has real seconds).
+    private var todayPlayCount: Int {
+        recents.value.filter { Calendar.current.isDateInToday($0.playedAt) }.count
+    }
+
+    private var todaySecondsText: String {
+        let real = ListeningStatsStore.seconds(in: listeningDays, on: Date())
+        if real > 0 { return Self.formatListeningDuration(real) }
+        let estimated = recents.value
+            .filter { Calendar.current.isDateInToday($0.playedAt) }
+            .reduce(0) { $0 + $1.song.duration }
+        guard estimated > 0 else { return "" }
+        return Self.formatListeningDuration(estimated) + "（估算）"
+    }
+
+    /// Plays per day for the last 7 days, from the recent-500 `playedAt`
+    /// stamps. Only valid inside that 500-play window — the caption says so.
+    private var last7DayCounts: [Int] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        return (0..<7).map { offset in
+            let day = calendar.date(byAdding: .day, value: -offset, to: today) ?? today
+            return recents.value.filter { calendar.isDate($0.playedAt, inSameDayAs: day) }.count
+        }.reversed()
+    }
+
+    private var topArtistsByPlays: [(name: String, plays: Int)] {
+        var totals: [String: Int] = [:]
+        for record in weekRecords {
+            let name = record.song.artists.first?.name ?? record.song.artistNames
+            guard !name.isEmpty else { continue }
+            totals[name, default: 0] += record.playCount
+        }
+        return totals.sorted { $0.value > $1.value }.prefix(3).map { ($0.key, $0.value) }
+    }
+
+    static func formatListeningDuration(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds.rounded())
+        if total < 60 { return "\(total) 秒" }
+        let minutes = total / 60
+        if minutes < 60 { return "\(minutes) 分钟" }
+        return "\(minutes / 60) 小时 \(minutes % 60) 分钟"
+    }
+
+    /// Hero + top songs + top artists. Only groups that have content render
+    /// (ShoutKit rule); the hero itself always renders because the weekly
+    /// goal ring is meaningful even at 0 — with copy that says the count
+    /// starts with this update.
+    private var listeningShowcase: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            listeningHero
+            if !weekRecords.isEmpty {
+                weekTopSongs
+            }
+            if !topArtistsByPlays.isEmpty {
+                topArtists
+            }
         }
     }
 
-    private func matches(_ name: String) -> Bool {
-        let query = (segmentFilters[segment] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return true }
-        return name.localizedStandardContains(query)
+    private var listeningHero: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("本周听歌")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(Self.formatListeningDuration(displayedWeekSeconds))
+                        .font(.system(size: 34, weight: .bold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text("实际收听时长 · 自本次更新起累计")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                VStack(spacing: 6) {
+                    ZStack {
+                        Circle()
+                            .stroke(Theme.accent.opacity(0.15), lineWidth: 7)
+                        Circle()
+                            .trim(from: 0, to: displayedRingProgress)
+                            .stroke(Theme.accent, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .animation(.easeInOut(duration: 1.2), value: displayedRingProgress)
+                        Text("\(Int((displayedRingProgress * 100).rounded()))%")
+                            .font(.system(size: 13, weight: .bold))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .foregroundStyle(.primary)
+                    }
+                    .frame(width: 64, height: 64)
+                    Text("目标 7 小时/周")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if streakDays >= 1 {
+                HStack(spacing: 6) {
+                    Image(systemName: "flame.fill")
+                        .foregroundStyle(Theme.accent)
+                    Text("连续听歌 \(streakDays) 天")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text("每天听满 1 分钟即打卡")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .staggerAppear(index: 1)
+            }
+            // 7-day strip (iKoda "today + week" model, Melodius intensity
+            // buckets): counts per day, accent opacity by intensity.
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .bottom, spacing: 6) {
+                    ForEach(Array(last7DayCounts.enumerated()), id: \.offset) { index, count in
+                        let maxCount = max(last7DayCounts.max() ?? 0, 1)
+                        let fraction = Double(count) / Double(maxCount)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Theme.accent.opacity(count == 0 ? 0.12 : 0.35 + 0.65 * fraction))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: max(6, 36 * fraction))
+                            .staggerAppear(index: index)
+                    }
+                }
+                .frame(height: 36)
+                Text("最近 7 天播放 · 基于最近 500 条记录")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let estimated = estimatedAllTimeSeconds, estimated > 0 {
+                Text("全部播放约 \(Self.formatListeningDuration(estimated))（估算）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("按播放次数 × 歌曲时长估算，切歌、跳过会高估，仅供参考。")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(16)
+        .background {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(Color(.secondarySystemBackground))
+                .overlay {
+                    // Folia "background color comes from the content":
+                    // this week's Top-1 cover tint, accent gradient fallback.
+                    // (Color and LinearGradient are different ShapeStyles,
+                    // so the two branches are spelled out instead of `??`.)
+                    if let tint = topCoverAssets?.background {
+                        RoundedRectangle(cornerRadius: 26, style: .continuous)
+                            .fill(tint.opacity(0.22))
+                    } else {
+                        RoundedRectangle(cornerRadius: 26, style: .continuous)
+                            .fill(Theme.accentGradient.opacity(0.22))
+                    }
+                }
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.2)) {
+                displayedWeekSeconds = weekSeconds
+                displayedRingProgress = min(weekSeconds / Self.weeklyGoalSeconds, 1)
+            }
+        }
+        .onChange(of: weekSeconds) { newValue in
+            withAnimation(.easeInOut(duration: 1.2)) {
+                displayedWeekSeconds = newValue
+                displayedRingProgress = min(newValue / Self.weeklyGoalSeconds, 1)
+            }
+        }
     }
 
-    private var collectionsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(segment.title)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Spacer()
-                if !segmentSourceIsEmpty {
-                    Button {
-                        withAnimation(AppAnimation.standard) {
-                            showSegmentSearch.toggle()
-                            segmentFilterFocused = showSegmentSearch
-                        }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 17, weight: .semibold))
+    private var weekTopSongs: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { openRanking() } label: {
+                HStack {
+                    Text("本周常听")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .buttonStyle(.plain)
+            ForEach(Array(weekRecords.prefix(3).enumerated()), id: \.element.song.id) { index, record in
+                Button { openRanking() } label: {
+                    HStack(spacing: 12) {
+                        CachedAsyncImage(url: record.song.picUrl?.resizedImageURL(88), animated: false)
                             .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.glass)
-                    .clipShape(Circle())
-                    .accessibilityLabel("搜索\(segment.title)")
-                }
-            }
-            Picker("收藏", selection: segmentBinding) {
-                ForEach(MineCollectionSegment.allCases, id: \.self) { item in
-                    Text(item.rawValue).tag(item)
-                }
-            }
-            .pickerStyle(.segmented)
-            if showSegmentSearch, !segmentSourceIsEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField("搜索\(segment.title)", text: segmentFilterBinding)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($segmentFilterFocused)
-                    Button {
-                        withAnimation(AppAnimation.standard) {
-                            segmentFilters[segment] = ""
-                            showSegmentSearch = false
-                            segmentFilterFocused = false
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(record.song.name)
+                                .font(Theme.Typography.cardTitle)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(record.song.artistNames)
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
+                        Spacer()
+                        Text("\(record.playCount) 次")
+                            .font(.footnote)
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("清除并收起搜索")
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
-                .font(Theme.Typography.secondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color.primary.opacity(0.06), in: Capsule())
-                .transition(.opacity)
-            }
-            segmentRows
-        }
-    }
-
-    @ViewBuilder
-    private var segmentRows: some View {
-        switch segment {
-        case .playlists:
-            let items = myPlaylists.filter { matches($0.name) }
-            if items.isEmpty {
-                segmentEmptyNote(myPlaylists.isEmpty ? "暂无歌单" : "没有匹配的歌单")
-            } else {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    playlistRow(item)
-                        .staggerAppear(index: index)
-                }
-            }
-        case .subscribed:
-            let items = account.subscribedPlaylists.filter { matches($0.name) }
-            if items.isEmpty {
-                segmentEmptyNote(account.subscribedPlaylists.isEmpty ? "暂无收藏歌单" : "没有匹配的歌单")
-            } else {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    playlistRow(item)
-                        .staggerAppear(index: index)
-                }
-            }
-        case .albums:
-            let items = account.likedAlbums.filter { matches($0.name) }
-            if items.isEmpty {
-                segmentEmptyNote(account.likedAlbums.isEmpty ? "还没有收藏专辑" : "没有匹配的专辑")
-            } else {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    albumRow(item)
-                        .staggerAppear(index: index)
-                }
-            }
-        case .artists:
-            let items = account.likedArtists.filter { matches($0.name) }
-            if items.isEmpty {
-                segmentEmptyNote(account.likedArtists.isEmpty ? "还没有收藏歌手" : "没有匹配的歌手")
-            } else {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    artistRow(item)
-                        .staggerAppear(index: index)
-                }
+                .buttonStyle(.plain)
+                .staggerAppear(index: index)
             }
         }
     }
 
-    private func segmentEmptyNote(_ text: String) -> some View {
-        Text(text)
-            .font(Theme.Typography.secondary)
-            .foregroundStyle(.secondary)
-            .padding(.vertical, Theme.Spacing.control)
-    }
-
-    /// Each collection is an independent card: 16pt corners, 1pt primary-0.08
-    /// border, no dividers. 52pt cover.
-    private func playlistRow(_ playlist: PlaylistSummary) -> some View {
-        NavigationLink(value: Destination.playlist(playlist.id)) {
-            HStack(spacing: 12) {
-                CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(104), animated: false)
-                    .frame(width: 52, height: 52)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(playlist.name)
+    private var topArtists: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("常听歌手")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
+            ForEach(Array(topArtistsByPlays.enumerated()), id: \.offset) { index, entry in
+                HStack(spacing: 12) {
+                    Text("\(index + 1)")
+                        .font(.system(size: 15, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 24)
+                    Text(entry.name)
                         .font(Theme.Typography.cardTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text("\(playlist.trackCount) 首")
-                        .font(Theme.Typography.caption)
+                    Spacer()
+                    Text("\(entry.plays) 次")
+                        .font(.footnote)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                .padding(.vertical, 4)
+                .staggerAppear(index: index)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-            )
+            Text("按播放次数聚合")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
-        .cardTransitionSource(for: .playlist(playlist.id))
     }
 
-    private func albumRow(_ album: AlbumSummary) -> some View {
-        NavigationLink(value: Destination.album(album.id)) {
-            HStack(spacing: 12) {
-                CachedAsyncImage(url: album.picUrl?.resizedImageURL(104), animated: false)
-                    .frame(width: 52, height: 52)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(album.name)
-                        .font(Theme.Typography.cardTitle)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(album.artistName)
-                        .font(Theme.Typography.caption)
+    /// iKoda closing row: today at the foot of the page.
+    private var todayFooter: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "calendar")
+                .foregroundStyle(Theme.accent)
+            if todayPlayCount > 0 {
+                Text("今天听了 \(todayPlayCount) 首")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if !todaySecondsText.isEmpty {
+                    Text("· \(todaySecondsText)")
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+            } else {
+                Text("今天还没听歌")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-            )
+            Spacer()
         }
-        .buttonStyle(.plain)
-        .cardTransitionSource(for: .album(album.id))
+        .padding(.horizontal, 4)
     }
 
-    private func artistRow(_ artist: ArtistSummary) -> some View {
-        NavigationLink(value: Destination.artist(artist.id)) {
-            HStack(spacing: 12) {
-                CachedAsyncImage(url: artist.picUrl?.resizedImageURL(104), animated: false)
-                    .frame(width: 52, height: 52)
-                    .clipShape(Circle())
-                Text(artist.name)
-                    .font(Theme.Typography.cardTitle)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-            )
+    private func loadWeekRanking() async {
+        guard account.provider.supports(.playRanking), account.isLoggedIn else {
+            weekRecords = []
+            weekRecordsKey = nil
+            return
         }
-        .buttonStyle(.plain)
-        .cardTransitionSource(for: .artist(artist.id))
+        let key = account.offlineScope ?? "guest"
+        guard weekRecordsKey != key else { return }
+        do {
+            let records = try await PlatformMusicAPI.shared.playRecords(week: true)
+            weekRecords = records
+            weekRecordsKey = key
+            if let cover = records.first?.song.picUrl.flatMap(URL.init(string:)) {
+                topCoverAssets = await DetailArtworkProvider.shared.assets(for: cover)
+            }
+        } catch {
+            weekRecords = []
+        }
     }
 
     // MARK: - Discover menu (MeloX SettingsHomeSectionCard model)
@@ -848,22 +929,6 @@ private struct MineToolbarScheme: ViewModifier {
             content.toolbarColorScheme(scheme, for: .navigationBar)
         } else {
             content
-        }
-    }
-}
-
-private enum MineCollectionSegment: String, CaseIterable {
-    case playlists = "歌单"
-    case subscribed = "收藏"
-    case albums = "专辑"
-    case artists = "歌手"
-
-    var title: String {
-        switch self {
-        case .playlists: return String(localized: "我的歌单")
-        case .subscribed: return String(localized: "收藏的歌单")
-        case .albums: return String(localized: "收藏的专辑")
-        case .artists: return String(localized: "收藏的歌手")
         }
     }
 }
