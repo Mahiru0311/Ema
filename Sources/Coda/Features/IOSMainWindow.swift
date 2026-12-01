@@ -345,7 +345,6 @@ private struct IOSMiniPlayerAccessory: View {
         ) ? .inlineAccessory : .bottomAccessory
     }
 }
-#endif
 
 extension View {
     /// Zoom-transition source for the Now Playing cover (iOS 18+;
