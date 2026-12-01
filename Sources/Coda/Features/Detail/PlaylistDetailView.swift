@@ -65,6 +65,9 @@ struct PlaylistDetailView: View {
     @State private var playlistName = ""
     @Environment(\.dismiss) private var dismiss
     @State private var searchFocused = false
+    /// Pull-to-zoom state for the hero (see PullToZoom.swift).
+    @State private var headerPull: CGFloat = 0
+    @State private var contentTopMinY: CGFloat = 0
     #if os(iOS)
     @State private var showSearch = false
     #endif
@@ -184,10 +187,15 @@ struct PlaylistDetailView: View {
     private var onlineContent: some View {
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+                ScrollTopProbe(minY: $contentTopMinY)
+                    // The probe is zero-height; cancel the stack spacing it
+                    // would otherwise add above the header.
+                    .padding(.bottom, -Theme.Spacing.section)
                 playlistContents
             }
             .id("playlistTop")
         }
+        .pullToZoom(pull: $headerPull, isAtTop: Binding(get: { contentTopMinY >= -20 }, set: { _ in }))
         .loadingCrossfade(model.isLoading)
         .modifier(DetailArtworkBackground(artworkURL: displayedDetail?.coverURL))
         .musicLibraryNavigationTitle(displayedDetail?.name ?? String(localized: "歌单"), enabled: true)
@@ -305,7 +313,8 @@ struct PlaylistDetailView: View {
             subtitle: detail.creator?.nickname ?? account.provider.name,
             avatarURL: detail.creator?.avatarUrl,
             metadataText: "\(detail.trackCount) 首歌曲 · \(Formatters.playCount(detail.playCount)) 次播放",
-            filter: $model.filter, searchFocused: $searchFocused
+            filter: $model.filter, searchFocused: $searchFocused,
+            zoomPull: headerPull
         ) {
             detailActions(detail)
         }

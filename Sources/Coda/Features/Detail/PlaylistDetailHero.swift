@@ -16,6 +16,8 @@ struct PlaylistHeader<Actions: View>: View {
     @Binding var searchFocused: Bool
     var searchPlaceholder: String = String(localized: "在歌单中搜索")
     var isLoading = false
+    /// Pull-to-zoom amount (0 at rest, cap 120). See PullToZoom.swift.
+    var zoomPull: CGFloat = 0
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
@@ -37,7 +39,8 @@ struct PlaylistHeader<Actions: View>: View {
 
                 PlaylistDetailHero(artworkURL: artworkURL, title: title,
                                        subtitle: subtitle, avatarURL: avatarURL,
-                                       metadataText: metadataText, isLoading: isLoading, actions: actions)
+                                       metadataText: metadataText, isLoading: isLoading,
+                                       zoomPull: zoomPull, actions: actions)
             }
         }
     }
@@ -80,6 +83,8 @@ struct PlaylistDetailHero<Actions: View>: View {
     var circularArtwork = false
     var showsAvatar = true
     var isLoading = false
+    /// Pull-to-zoom amount (0 at rest, cap 120). See PullToZoom.swift.
+    var zoomPull: CGFloat = 0
     @ViewBuilder var actions: () -> Actions
 
     @State private var availableWidth: CGFloat = 320
@@ -100,8 +105,18 @@ struct PlaylistDetailHero<Actions: View>: View {
 
     private var phoneHero: some View {
         VStack(spacing: 0) {
+            // Pull-to-zoom: the artwork scales 1 + pull/600 (cap ~1.2x,
+            // center anchor) and its frame grows by half the pull (cap
+            // +60pt); see PullToZoom.swift. No .clipped(): size is capped
+            // at 300pt, so the scaled artwork never exceeds the taller
+            // frame. The blurred same-image layer below is already provided
+            // by DetailArtworkBackground, and the title sits below the
+            // artwork rather than over a fade, so no extra gradient mask
+            // is added here.
             artwork
+                .scaleEffect(PullZoomMetrics.scale(for: zoomPull), anchor: .center)
                 .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
+                .frame(height: artworkSize + PullZoomMetrics.heightGain(for: zoomPull))
                 .accessibilityHidden(true)
 
             Group {
@@ -176,8 +191,10 @@ struct PlaylistDetailHero<Actions: View>: View {
         }
     }
 
+    private var artworkSize: CGFloat { min(availableWidth * 0.68, 300) }
+
     private var artwork: some View {
-        let size = min(availableWidth * 0.68, 300)
+        let size = artworkSize
         return Group {
             if isLoading {
                 // Size the skeleton itself, independently of an empty image's proposal.

@@ -185,6 +185,20 @@ enum AppAnimation {
     static let bouncy = Animation.spring(response: 0.4, dampingFraction: 0.6)
     static let snappy = Animation.spring(response: 0.25, dampingFraction: 0.8)
 
+    /// MeloX's iOS 26.6 page spring, recovered from the iOS 26 Music
+    /// presentation animator (mass 1 / stiffness 350 / damping 40; the
+    /// damping is just past critical, so allow the slight overdamping
+    /// instead of clamping it to 1.0).
+    static let pageSpring = Animation.spring(mass: 1, stiffness: 350, damping: 40,
+                                             allowOverDamping: true)
+    /// Page selection step from the same animator.
+    static let pageSelect = Animation.easeOut(duration: 0.30)
+    /// Lyrics opacity step (0.18s) from the same animator. Token only: the
+    /// lyric engine's own opacity values are untouched (see PLAN.md §4).
+    static let lyricsOpacity = Animation.easeOut(duration: 0.18)
+    /// Page exit step from the same animator.
+    static let pageExit = Animation.easeOut(duration: 0.24)
+
     static let staggerDelay = 0.04
     static let maxStaggerDelay = 0.4
 
