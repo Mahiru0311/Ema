@@ -329,7 +329,13 @@ private let fluidBackgroundPixelReadbackUnavailable = false
                 $0 + Double(p[$1]) * 0.114 + Double(p[$1 + 1]) * 0.587 + Double(p[$1 + 2]) * 0.299
             } / Double(300 * 210)
         }
-        let flow = try [4, 8, 12, 16, 20].map { difference(start, try render(time: Float($0))) }
+        // Broken into typed steps: Swift 6.2 times out type-checking the
+        // one-line map with a throwing closure (Xcode 26 toolchain).
+        let times: [Float] = [4, 8, 12, 16, 20]
+        let flow: [Double] = try times.map { t in
+            let rendered = try render(time: t)
+            return difference(start, rendered)
+        }
         #expect(flow.max()! > 4)
         // A full-scale band visibly reshapes and magnifies its region, while the
         // mean brightness barely moves: the motion is in shape, not in flashing.

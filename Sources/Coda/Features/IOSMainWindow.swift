@@ -176,6 +176,7 @@ public struct IOSMainWindow: View {
         destination?()
     }
 
+    @ViewBuilder
     private var appContent: some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             // iOS floor is 26.0: the native iPad chrome is the only path.
