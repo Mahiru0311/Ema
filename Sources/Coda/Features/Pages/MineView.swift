@@ -3,18 +3,22 @@ import SwiftUI
 
 /// The Mine tab: Sherry-style profile page (style/layout only, no Sherry code).
 ///
-/// Logged in: ONE background for the whole page — the avatar-tinted layer
-/// (blurred avatar + average color, MeloX model), with the content laid
-/// directly on it. There is no white card layer and no fixed 322pt header:
-/// the identity sits on the tinted background, the stats live in one small
-/// `ultraThinMaterial` card (MeloX, maxWidth 340, 30pt dividers, unknown
-/// "—"), then the collections, the "发现" menu group, and the shortcuts.
-/// No nav bar, no settings gear. Top padding is safe area + 16pt, centered
-/// 88pt circular avatar, 20pt bold nickname + VIP badge (9pt capsule, only
-/// when VIP data exists). The background is a real image, so pull-to-zoom is
-/// visible on it. The status bar follows the palette via
-/// `.toolbarColorScheme`; with no avatar yet the page falls back to the
-/// plain system background and the scheme is left alone.
+/// Logged in (fix4): a plain `ScrollView` on the system background —
+/// Apple Music account-page model: one neutral background, a centered
+/// identity header, grouped cards (stats, listening showcase, "发现",
+/// shortcuts). The avatar is a normal 88pt circle and never drives the
+/// page color; there is no avatar tint, no cover tint, no blue or purple
+/// anywhere. fix2/fix3 proved the tinted full-page background (a ZStack
+/// sibling with `.frame(maxWidth: .infinity, maxHeight: .infinity)`) lets
+/// the page lay out ~735pt wide on a 402pt phone, so the ZStack is gone
+/// entirely — the ScrollView is the root, exactly like Home/Library.
+/// Top padding is safe area + 16pt, centered 88pt circular avatar, 20pt
+/// bold nickname + VIP badge (9pt capsule, only when VIP data exists).
+/// The status bar follows the system background (no `.toolbarColorScheme`
+/// at all — forcing one on `.tabBar` killed the red selected tab, fix3).
+/// The stats live in one small opaque card (MeloX, maxWidth 340, 30pt
+/// dividers, unknown "—"). No nav bar, no settings gear, no pull-to-zoom
+/// (its only target, the tinted background, is gone).
 ///
 /// Logged out: Apple Music-style light page — system large "我的" title,
 /// a centered `ContentUnavailableView` login card (Kugou primary, Qishui
@@ -28,8 +32,7 @@ import SwiftUI
 ///   Library now, so Mine shows no playlist list), the "发现" menu group
 ///   (daily / play ranking / collections), and shortcut rows (FM, downloads,
 ///   cloud, settings, logout). Glass stays on popups/buttons/Tab Bar, not
-///   on list rows or cards (except the small stats card's material and the
-///   circular search button).
+///   on list rows or cards (except the circular search button).
 ///
 /// Avatar/nickname come from the platform login-time userinfo. For Kugou the
 /// page reads `KugouMusicAuth.shared` directly — NOT the AccountStore
@@ -45,16 +48,11 @@ struct MineView: View {
     @ObservedObject private var recents = SidebarResources.recents
     @Environment(\.openDestination) private var openDestination
 
-    @State private var pull: CGFloat = 0
-    @State private var contentTopMinY: CGFloat = 0
     @State private var showSettings = false
     /// Which provider the login card asks for. The card names its provider
     /// explicitly (Kugou primary, Qishui secondary) instead of going through
     /// the current-provider `showLogin` sheet.
     @State private var loginProvider: MusicProvider?
-    /// Avatar palette for the logged-in header (MeloX model): blurred avatar
-    /// + average color, driving the header background and the status bar.
-    @State private var headerAssets: DetailArtworkAssets?
     @State private var totalPlays: Int?
     @State private var totalPlaysKey: String?
     /// fix3 showcase data (all real, nothing invented): this week's Kugou
@@ -67,23 +65,11 @@ struct MineView: View {
     /// String; ring trims 0 -> progress over 1.2s easeInOut).
     @State private var displayedWeekSeconds: Double = 0
     @State private var displayedRingProgress: Double = 0
-    /// Top safe-area inset, read without wrapping the page in a
-    /// GeometryReader (fix3: that wrapper is what pushed the 0.3.2 header
-    /// ~170pt right). 0 until the reader reports; the fallback below
-    /// covers a reader that never fires.
+    /// Top safe-area inset, read from a GeometryReader in `.background`
+    /// (a read-only probe: it measures without participating in layout).
+    /// 0 until the reader reports; the fallback below covers a reader
+    /// that never fires.
     @State private var topSafeArea: CGFloat = 0
-    /// Slow flowing-light phase (MeloX "流动光影背景"); static under
-    /// Reduce Motion.
-    @State private var flowPhase = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// At-top gate for the pull gesture, sampled once per drag (see
-    /// PullToZoom.swift).
-    private var isAtTop: Bool { contentTopMinY >= -20 }
-
-    private var isAtTopBinding: Binding<Bool> {
-        Binding(get: { isAtTop }, set: { _ in })
-    }
 
     var body: some View {
         Group {
@@ -174,125 +160,57 @@ struct MineView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Logged in (single avatar-tinted background, MeloX model)
+    // MARK: - Logged in (neutral system background, Apple Music account-page model)
 
     private var loggedInBody: some View {
-        // fix3: plain ZStack, first child an opaque Color that pins the
-        // stack to the proposed (screen) size — exactly the 0.3.1 structure
-        // that rendered centered. The fix2 GeometryReader wrapper plus the
-        // unbounded maxWidth/maxHeight background as first child let the
-        // content lay out ~740pt wide, shifting every centered element
-        // ~170pt right and clipping the avatar and stats card.
-        ZStack(alignment: .top) {
-            Color(.systemBackground)
-            // The page's ONE background: the avatar-tinted layer fills the
-            // whole page and stays fixed while the content scrolls over it.
-            headerBackground
-            ScrollView {
-                VStack(spacing: 20) {
-                    ScrollTopProbe(minY: $contentTopMinY)
-                    headerContent(topPadding: (topSafeArea > 0 ? topSafeArea : 47) + 16)
-                    MineStatsCard(
-                        liked: likedCount,
-                        playlists: playlistCount,
-                        history: historyCount,
-                        totalPlays: totalPlays,
-                        onLiked: { openLiked() },
-                        onPlaylists: { openCreatedPlaylists() },
-                        onHistory: { openRecents() },
-                        onRanking: { openRanking() }
-                    )
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.horizontal, 16)
-                    listeningShowcase
-                        .padding(.horizontal, 16)
-                    discoverSection
-                        .padding(.horizontal, 16)
-                    todayFooter
-                        .padding(.horizontal, 16)
-                    shortcutsSection
-                        .padding(.horizontal, 16)
-                    PlayerClearanceSpacer()
-                }
+        // fix4: the ScrollView IS the root — no ZStack, no full-page
+        // background sibling. 0.3.2/0.3.3 proved the tinted background (a
+        // ZStack sibling with .frame(maxWidth: .infinity, maxHeight:
+        // .infinity), added by fix2's d9ff267) lets the page lay out ~735pt
+        // wide on a 402pt phone: centered content at ~258-371pt instead of
+        // 201pt, bars 89pt instead of ~43pt, left-aligned text starting
+        // off-screen. fix3 removed the GeometryReader wrapper and the width
+        // did not change (~740 -> ~722-735pt), so the wrapper was not the
+        // cause. Home and Library are plain ScrollViews too; Mine now is.
+        ScrollView {
+            VStack(spacing: 20) {
+                headerContent(topPadding: (topSafeArea > 0 ? topSafeArea : 47) + 16)
+                MineStatsCard(
+                    liked: likedCount,
+                    playlists: playlistCount,
+                    history: historyCount,
+                    totalPlays: totalPlays,
+                    onLiked: { openLiked() },
+                    onPlaylists: { openCreatedPlaylists() },
+                    onHistory: { openRecents() },
+                    onRanking: { openRanking() }
+                )
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.horizontal, 16)
+                listeningShowcase
+                    .padding(.horizontal, 16)
+                discoverSection
+                    .padding(.horizontal, 16)
+                todayFooter
+                    .padding(.horizontal, 16)
+                shortcutsSection
+                    .padding(.horizontal, 16)
+                PlayerClearanceSpacer()
             }
-            .pullToZoom(pull: $pull, isAtTop: isAtTopBinding)
-            .scrollEdgeEffectStyle(.soft, for: .top)
-            // Read-only safe-area probe: a GeometryReader in .background
-            // measures without participating in layout, so it cannot widen
-            // the page the way the fix2 wrapper did.
-            .background {
-                GeometryReader { proxy in
-                    Color.clear
-                        .onAppear { topSafeArea = proxy.safeAreaInsets.top }
-                        .onChange(of: proxy.safeAreaInsets.top) { topSafeArea = $0 }
-                }
+        }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        // Read-only safe-area probe: a GeometryReader in .background
+        // measures without participating in layout.
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { topSafeArea = proxy.safeAreaInsets.top }
+                    .onChange(of: proxy.safeAreaInsets.top) { topSafeArea = $0 }
             }
         }
         .ignoresSafeArea(edges: .top)
         .toolbar(.hidden, for: .navigationBar)
-        .modifier(MineToolbarScheme(scheme: headerAssets.map { $0.isDark ? .dark : .light }))
-        .task(id: avatarURL) {
-            guard let url = avatarURL else { headerAssets = nil; return }
-            let provider = DetailArtworkProvider.shared
-            if let cached = await provider.cachedAssets(for: url, vivid: true) {
-                headerAssets = cached
-            } else {
-                headerAssets = await provider.assets(for: url, vivid: true)
-            }
-        }
     }
-
-    /// Full-page avatar-tinted background that pull-to-zoom can actually
-    /// scale: a real image, not solid black (on which the 1.2x zoom was
-    /// invisible). No fixed height: it is the page background, not a header.
-    private var headerBackground: some View {
-        Group {
-            if let assets = headerAssets {
-                ZStack {
-                    assets.background
-                    if let blurred = assets.blurredImage {
-                        Image(decorative: blurred, scale: 1)
-                            .resizable()
-                            .scaledToFill()
-                            // fix3: 0.22 washed the avatar out; 0.42 lets its
-                            // color actually reach the page.
-                            .opacity(0.42)
-                    }
-                    // fix3: one very slow flowing light (MeloX "流动光影背景"):
-                    // a soft white bloom drifting side to side, 7s cycle,
-                    // opacity 0.05-0.12, frozen under Reduce Motion. No new color.
-                    if !reduceMotion {
-                        Circle()
-                            .fill(.white.opacity(0.08))
-                            .frame(width: 280, height: 280)
-                            .blur(radius: 70)
-                            .offset(x: flowPhase ? 110 : -110, y: -60)
-                            .onAppear {
-                                withAnimation(.linear(duration: 7).repeatForever(autoreverses: true)) {
-                                    flowPhase = true
-                                }
-                            }
-                    }
-                    LinearGradient(colors: assets.isDark
-                        ? [.black.opacity(0.08), .black.opacity(0.24), .black.opacity(0.40)]
-                        // fix3: the white wash ended at 0.30 — together with
-                        // the 30%-color palette it made the muddy lavender.
-                        // Now it only reaches 0.12, so the tinted color stays.
-                        : [.white.opacity(0.02), .white.opacity(0.06), .white.opacity(0.12)],
-                        startPoint: .top, endPoint: .bottom)
-                }
-            } else {
-                Color(.systemBackground)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .scaleEffect(PullZoomMetrics.scale(for: pull), anchor: .top)
-        .clipped()
-    }
-
-    /// Nickname/avatar foreground follows the palette: white on a dark
-    /// avatar tint, primary on a light one (or on the plain fallback).
-    private var headerForeground: Color { (headerAssets?.isDark ?? false) ? .white : .primary }
 
     // MARK: - Header
 
@@ -302,7 +220,7 @@ struct MineView: View {
             HStack(spacing: 6) {
                 Text(displayNickname)
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(headerForeground)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 if let badge = vipBadge {
                     Text(badge)
@@ -337,10 +255,10 @@ struct MineView: View {
 
     private var avatarPlaceholder: some View {
         ZStack {
-            Circle().fill(headerForeground.opacity(0.16))
+            Circle().fill(Color.primary.opacity(0.16))
             Image(systemName: "person.fill")
                 .font(.system(size: 40))
-                .foregroundStyle(headerForeground.opacity(0.7))
+                .foregroundStyle(Color.primary.opacity(0.7))
         }
     }
 
@@ -369,7 +287,7 @@ struct MineView: View {
         return kugouAuth.vipBadge
     }
 
-    // MARK: - Stats card (MeloX model: one small material card, not a page layer)
+    // MARK: - Stats counts (the card itself lives in MineShowcaseViews.swift)
 
     private var likedCount: Int { account.likedTrackIDs.count }
     private var playlistCount: Int { account.userPlaylists.count }
@@ -706,23 +624,6 @@ struct MineView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// Status-bar scheme follows the avatar palette (MeloX's
-/// `.toolbarColorScheme(palette, for: .navigationBar, .tabBar)`). No palette
-/// yet (no avatar): leave the scheme alone instead of forcing one.
-private struct MineToolbarScheme: ViewModifier {
-    let scheme: ColorScheme?
-    func body(content: Content) -> some View {
-        if let scheme {
-            // navigationBar only: forcing a scheme on .tabBar drops the
-            // inherited .tint(Theme.accent), so the Mine tab never showed
-            // the red selected state (fix3).
-            content.toolbarColorScheme(scheme, for: .navigationBar)
-        } else {
-            content
-        }
     }
 }
 
