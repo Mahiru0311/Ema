@@ -272,7 +272,7 @@ struct SearchView: View {
     }
 
     var body: some View {
-        searchPageWithSystemSearch
+        searchPageWithTopField
         .onAppear {
             // ShoutKit model: entering the search tab should put the keyboard
             // straight into the search field. First appearance only, so
@@ -336,18 +336,22 @@ struct SearchView: View {
         }
     }
 
-    /// System search field (Kumone pairing for `role: .search`): the tab's
-    /// circular glass island morphs into this field. `displayMode: .always`
-    /// because an empty search page has nothing to scroll, so the default
-    /// drawer would keep the field hidden. iPhone binds focus (appear +
-    /// re-tap); iPad leaves focus to the tap, keeping its inline field.
+    /// iPhone search field (fix4): the system `.searchable` field is what
+    /// the search-role tab morphs into a floating bottom capsule that covers
+    /// the cards, with no field at the top and the title scrolled away
+    /// (0.3.3 screenshot: "搜索页面上那种搜索都没有"). The page now has a
+    /// normal pinned top field instead: resident under the title, keyboard
+    /// below, results below. The circular glass island stays as the tab
+    /// entry (role: .search) and focuses this field on selection/re-tap
+    /// via `focusRequested`. iPad keeps the system field + its inline field.
     @ViewBuilder
-    private var searchPageWithSystemSearch: some View {
+    private var searchPageWithTopField: some View {
         #if os(iOS)
         if UIDevice.current.userInterfaceIdiom == .phone {
             searchPage
-                .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索歌曲、歌手、专辑、歌单")
-                .searchFocused($searchFocused)
+                .safeAreaInset(edge: .top) {
+                    topSearchField
+                }
         } else {
             searchPage
                 .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索歌曲、歌手、专辑、歌单")
@@ -357,10 +361,24 @@ struct SearchView: View {
         #endif
     }
 
+    /// Pinned top search field: always visible under the title, solid
+    /// background so scrolled content never shows through behind it.
+    private var topSearchField: some View {
+        VStack(spacing: 0) {
+            inlineSearchField
+                .padding(.horizontal, Theme.Layout.contentInset)
+                .padding(.top, 8)
+                .padding(.bottom, 8)
+        }
+        .background(Color(.systemBackground))
+    }
+
     @ViewBuilder
     private var searchPage: some View {
         if phoneLayout.isEnabled {
-            // The field scrolls with the page instead of living in the tab bar.
+            // iPhone: the search entry is the pinned top field
+            // (safeAreaInset in searchPageWithTopField), not a field that
+            // scrolls with the content.
             searchContent
         } else {
             #if os(iOS)
@@ -408,7 +426,7 @@ struct SearchView: View {
         .frame(minHeight: 48)
         .compatGlass(in: Capsule())
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("iPadSearchBar")
+        .accessibilityIdentifier("topSearchBar")
         .onDisappear { searchFocused = false }
     }
 
@@ -421,9 +439,9 @@ struct SearchView: View {
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 #if os(iOS)
-                // iPad keeps the inline field (its toolbar search field is
-                // unavailable from the sidebar); iPhone uses only the system
-                // `.searchable` field the search tab morphs into.
+                // iPad keeps the inline field in the content (its toolbar
+                // search field is unavailable from the sidebar); iPhone has
+                // the pinned top field instead (fix4).
                 if UIDevice.current.userInterfaceIdiom == .pad {
                     inlineSearchField
                         .padding(.horizontal, phoneLayout.contentInset)
@@ -482,13 +500,13 @@ struct SearchView: View {
                 }
             }
         }
-        // fix3: a half-visible chip at the edge is the normal state of a
-        // horizontal scroll row, but with no hint it reads as broken layout.
-        // Fade the trailing ~8% so it reads as "scroll for more".
+        // fix4: the fix3 fade (last 8%) was too subtle — the half-visible
+        // chip still read as broken layout in the 0.3.3 screenshot. Fade
+        // the trailing ~15% so it unmistakably reads as "scroll for more".
         .mask {
             LinearGradient(stops: [
                 .init(color: .black, location: 0),
-                .init(color: .black, location: 0.92),
+                .init(color: .black, location: 0.85),
                 .init(color: .clear, location: 1),
             ], startPoint: .leading, endPoint: .trailing)
         }

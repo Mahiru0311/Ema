@@ -253,9 +253,10 @@ public struct IOSMainWindow: View {
                 tabStack(.home) { HomeView() }
             }
             // iOS 26 search tab: a standalone circular Liquid Glass island
-            // at the right of the bar; tapping it morphs into the bottom
-            // search field (system behavior, Kumone/ShoutKit model). The
-            // search field itself is `.searchable` in SearchView.
+            // at the right of the bar (Kumone/ShoutKit model). Tapping it
+            // selects the tab and focuses the pinned top search field in
+            // SearchView (fix4: the system `.searchable` field it used to
+            // morph into floated at the bottom over the cards).
             Tab(value: .search, role: .search) {
                 tabStack(.search) { SearchView(query: "", focusRequested: $searchFocusRequested).id(account.sessionRevision) }
             } label: {
