@@ -597,7 +597,7 @@ struct NowPlayingView: View {
                 .frame(width: displayedFrame.width, height: displayedFrame.height)
                 .position(x: displayedFrame.midX, y: displayedFrame.midY)
                 .animation(PortraitPageMotion.artwork(reduced: reducePlayerMotion), value: expanded)
-                .animation(reducePlayerMotion ? nil : PortraitPageMotion.smooth(duration: 0.48),
+                .animation(reducePlayerMotion ? nil : AppAnimation.artworkResize,
                            value: player.isPlaying)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)

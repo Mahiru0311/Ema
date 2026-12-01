@@ -494,6 +494,7 @@ private struct StandardHomeView: View {
             }
         }
         .buttonStyle(.interactiveCard)
+        .cardTransitionSource(for: .album(album.id))
     }
 
     private func artistCard(_ artist: ArtistSummary) -> some View {
@@ -511,6 +512,7 @@ private struct StandardHomeView: View {
             .frame(width: 140)
         }
         .buttonStyle(.interactiveCard)
+        .cardTransitionSource(for: .artist(artist.id))
     }
 
     private func playPlaylist(_ id: Int) {
