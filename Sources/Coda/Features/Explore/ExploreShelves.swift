@@ -63,6 +63,7 @@ private struct ExploreCategoryShelf: View {
                         }
                     }
                     .buttonStyle(.interactiveCard)
+                    .cardTransitionSource(for: .playlist(playlist.id))
                 }
             }
         }
@@ -108,6 +109,7 @@ struct ExploreCategoryView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .cardTransitionSource(for: .playlist(playlist.id))
                         .staggeredAppearance(index: index % 10, id: "explore-category-\(playlist.id)")
                     }
                 }

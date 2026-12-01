@@ -62,6 +62,7 @@ struct CollectionsView: View {
                                         )
                                     }
                                     .buttonStyle(.interactiveCard)
+                                    .cardTransitionSource(for: .album(album.id))
                                     .accessibilityIdentifier("collectionAlbum-\(album.id)")
                                 }
                             }
@@ -78,6 +79,7 @@ struct CollectionsView: View {
                                         ProfileDetailArtistCardBody(artist: artist)
                                     }
                                     .buttonStyle(.interactiveCard)
+                                    .cardTransitionSource(for: .artist(artist.id))
                                     .accessibilityIdentifier("collectionArtist-\(artist.id)")
                                 }
                             }
@@ -155,6 +157,7 @@ struct LibrarySectionView: View {
                                 NavigationLink(value: Destination.playlist(playlist.id)) {
                                     PlaylistCoverCard(playlist: playlist, subtitle: "\(playlist.trackCount) 首")
                                 }.buttonStyle(.interactiveCard)
+                                .cardTransitionSource(for: .playlist(playlist.id))
                             }
                         case .albums:
                             ForEach(account.likedAlbums) { album in
@@ -162,12 +165,14 @@ struct LibrarySectionView: View {
                                     CoverCardBody(coverURL: album.picUrl?.resizedImageURL(384),
                                                   title: album.name, subtitle: album.artistName)
                                 }.buttonStyle(.interactiveCard)
+                                .cardTransitionSource(for: .album(album.id))
                             }
                         case .artists:
                             ForEach(account.likedArtists) { artist in
                                 NavigationLink(value: Destination.artist(artist.id)) {
                                     ProfileDetailArtistCardBody(artist: artist)
                                 }.buttonStyle(.interactiveCard)
+                                .cardTransitionSource(for: .artist(artist.id))
                             }
                         }
                     }

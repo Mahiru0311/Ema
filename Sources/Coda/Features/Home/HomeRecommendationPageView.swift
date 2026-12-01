@@ -58,6 +58,7 @@ struct HomeRecommendationPageView: View {
                                         ? playlist.copywriter ?? playlist.creator?.nickname : nil)
                                 }
                                 .buttonStyle(.plain)
+                                .cardTransitionSource(for: .playlist(playlist.id))
                             }
                         }
                     }

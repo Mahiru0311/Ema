@@ -97,6 +97,7 @@ struct HomeDiscoverySections: View {
             }
         }
         .buttonStyle(.interactiveCard)
+        .cardTransitionSource(for: .playlist(playlist.id))
     }
 
     private func play(_ playlist: PlaylistSummary) async {

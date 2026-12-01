@@ -163,6 +163,7 @@ struct ToplistGrid: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .cardTransitionSource(for: .playlist(toplist.id))
             }
         }
     }

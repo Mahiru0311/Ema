@@ -321,6 +321,7 @@ struct LibraryView: View {
                             Label("我喜欢的音乐", systemImage: "heart.fill")
                                 .foregroundStyle(Theme.accent)
                         }
+                        .cardTransitionSource(for: .playlist(liked.id))
                     }
                 }
             }
@@ -378,6 +379,7 @@ struct LibraryView: View {
                                                       title: album.name, subtitle: album.artistName)
                                     }
                                     .buttonStyle(.interactiveCard)
+                                    .cardTransitionSource(for: .album(album.id))
                                 }
                             }
                             }
@@ -399,6 +401,7 @@ struct LibraryView: View {
                                         ProfileDetailArtistCardBody(artist: artist)
                                     }
                                     .buttonStyle(.interactiveCard)
+                                    .cardTransitionSource(for: .artist(artist.id))
                                 }
                             }
                             }

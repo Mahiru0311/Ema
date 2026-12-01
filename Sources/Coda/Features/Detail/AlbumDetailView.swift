@@ -113,6 +113,7 @@ struct AlbumDetailView: View {
                                                   subtitle: Formatters.date(fromMS: item.publishTime))
                                 }
                                 .buttonStyle(.interactiveCard)
+                                .cardTransitionSource(for: .album(item.id))
                             }
                         }
                     }

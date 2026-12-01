@@ -41,6 +41,7 @@ struct HomeBrowseView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .cardTransitionSource(for: .album(album.id))
                         }
                     case .artists:
                         ForEach(artists) { artist in
@@ -56,6 +57,7 @@ struct HomeBrowseView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .cardTransitionSource(for: .artist(artist.id))
                         }
                     }
                 }
