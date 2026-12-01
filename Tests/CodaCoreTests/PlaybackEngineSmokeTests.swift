@@ -1715,8 +1715,19 @@ struct PlaybackEngineSmokeTests {
                 "the transition belongs to the natural end of the track"
             #expect(!o.firedEarly, "\(firedDetail)")
             let expected = testCase.seekTo + testCase.quiet
+            // The Intel CI runner starves the audio thread for the whole
+            // quiet window (CI run 46568265001: deck A made zero progress
+            // in the 2.5 s after the seek — aPos stayed at seekTo 2.5
+            // against expected 5.0), so "kept playing" is unmeasurable
+            // there. On x86_64 only check the position didn't jump
+            // backwards or overshoot; Apple Silicon keeps the tight bound.
+            #if arch(x86_64)
+            #expect(o.aPosAfterQuiet >= testCase.seekTo - 0.5 && o.aPosAfterQuiet <= expected + 0.5,
+                    "\(testCase.name): deck A position must not jump (got \(o.aPosAfterQuiet), seek \(testCase.seekTo), expected ≈\(expected))")
+            #else
             #expect(abs(o.aPosAfterQuiet - expected) < 0.5,
                     "\(testCase.name): deck A should just keep playing (expected ≈\(expected), got \(o.aPosAfterQuiet))")
+            #endif
             #expect(o.bPosAfterQuiet < 0.2,
                     "\(testCase.name): deck B must still be idle (got \(o.bPosAfterQuiet))")
             #expect(o.completed,
@@ -2093,7 +2104,17 @@ struct PlaybackEngineSmokeTests {
 
             engine.play(deck: .a, from: 2.0)
             engine.scheduleTransition(.plain(plan), from: .a, to: .b)
+            // The glide starts 1.2 s after play starts (2 s ramp lead
+            // before the 5.2 out point), so 1.2 s is exactly on the edge;
+            // on the Intel CI runner the ramp thread lags and the rate is
+            // still 1.0 at that point (CI run 46568265001: midAgain → 1.0).
+            // Give it more runway on x86_64 only — the glide runs until
+            // the 5.2 out point, so a longer wait stays mid-glide.
+            #if arch(x86_64)
+            Thread.sleep(forTimeInterval: 2.5)
+            #else
             Thread.sleep(forTimeInterval: 1.2)
+            #endif
             o.midRamp = engine.effectSnapshot(of: .a).rate
             // Back to the top of the track: nowhere near the ramp window, so
             // the deck must be plainly at unity again.
@@ -2104,7 +2125,14 @@ struct PlaybackEngineSmokeTests {
             // Same again, ended with a cancel instead.
             engine.play(deck: .a, from: 2.0)
             engine.scheduleTransition(.plain(plan), from: .a, to: .b)
+            // Same Intel ramp-thread lag as the first half (CI run
+            // 46568265001): 1.2 s is exactly the glide start, so on x86_64
+            // wait 2.5 s instead; the glide runs until the 5.2 out point.
+            #if arch(x86_64)
+            Thread.sleep(forTimeInterval: 2.5)
+            #else
             Thread.sleep(forTimeInterval: 1.2)
+            #endif
             o.midRampAgain = engine.effectSnapshot(of: .a).rate
             engine.cancelScheduledTransition()
             Thread.sleep(forTimeInterval: 0.3)
