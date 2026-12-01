@@ -128,7 +128,7 @@ final class HomeDiscoveryModel: ObservableObject {
         let binding = MusicProviderContext.shared.authenticationKey
         if binding != authentication {
             authentication = binding
-            contents = [:]; failedSlots = []; lastErrors = []; fetchedAt = nil; request = nil
+            contents = [:]; failedSlots = []; lastErrors = [:]; fetchedAt = nil; request = nil
         }
         // Snapshot first: paint last time's shelves on cold start, then let
         // the network refresh below replace them. Stale or foreign snapshots
