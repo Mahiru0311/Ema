@@ -310,7 +310,18 @@ struct TransitionSegmentTests {
         let other = try TransitionSegmentRenderer.render(
             request(plan(overlap: 2, outPoint: 7)), provider: silentVocals)
 
+        // The Intel CI runner starves the engine queue so hard that a
+        // hasArmedSegment queue.sync can block 30 s+ (CI run 46779560791
+        // attempt 2: the body never returned inside 30 s — same starved
+        // queue.sync mechanism as droppedPlanUnbends in
+        // PlaybackEngineSmokeTests). The assertions are unchanged; only
+        // the watchdog gives the starved queue more room on x86_64.
+        // A genuinely stuck queue still fails, just later.
+        #if arch(x86_64)
+        let result = await withWatchdog("armingRules", timeout: 90) { () -> (Bool, Bool, Bool) in
+        #else
         let result = await withWatchdog("armingRules", timeout: 30) { () -> (Bool, Bool, Bool) in
+        #endif
             let engine = PlaybackEngine()
             defer { engine.stopAll() }
             guard (try? engine.loadFile(at: SegmentFixtures.outgoing, on: .a)) != nil,

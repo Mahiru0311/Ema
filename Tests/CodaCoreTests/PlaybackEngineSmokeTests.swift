@@ -1784,6 +1784,24 @@ struct PlaybackEngineSmokeTests {
                 let seekAt = Date().timeIntervalSince(recorder.start)
                 engine.seek(deck: .a, to: 5.0)
                 Thread.sleep(forTimeInterval: 1.2)
+                // The Intel CI runner starves the engine queue for seconds
+                // after a seek (CI run 46779560791 attempt 2: volume still 0
+                // and position still at the seek target 1.2 s after the seek
+                // — the deck had made zero progress, not leaked anything).
+                // The leak assertion below is unaffected by waiting: the
+                // silent half stays silent. So on x86_64 only, poll for the
+                // liveness conditions with a deadline instead of trusting
+                // the fixed 1.2 s sleep; Apple Silicon keeps the tight
+                // window. The bounds themselves are unchanged.
+                #if arch(x86_64)
+                let livenessDeadline = Date().addingTimeInterval(10)
+                while Date() < livenessDeadline {
+                    let v = engine.effectSnapshot(of: .a).volume
+                    let p = engine.position(of: .a)
+                    if abs(v - 1) < 0.001 && p > 5.5 { break }
+                    Thread.sleep(forTimeInterval: 0.25)
+                }
+                #endif
                 // The fader has to come back on its own, or "no leak" would be
                 // trivially satisfied by a deck that never sounds again.
                 let volume = engine.effectSnapshot(of: .a).volume
@@ -1851,11 +1869,26 @@ struct PlaybackEngineSmokeTests {
                 Thread.sleep(forTimeInterval: 0.3)
                 // Playback has to *advance* from where it was, not restart and
                 // not stall: the resume is from the cached position.
+                // The Intel CI runner starves the engine queue for seconds
+                // after a rebuild (CI run 46779560791 attempt 2: the deck
+                // advanced 0.03 s inside the 5 s poll, then finished inside
+                // the 15 s wait — the resume itself lands 5–13 s after the
+                // change). Give the poll the runway to catch the resume
+                // there; Apple Silicon keeps the tight windows. Worst case
+                // per fixture stays under the 30 s watchdog (5 + 0.3 + 14 + 8).
+                #if arch(x86_64)
+                let after = pollPosition(engine, deck: .a, past: before + 0.8, timeout: 14)
+                #else
                 let after = pollPosition(engine, deck: .a, past: before + 0.8, timeout: 5)
+                #endif
                 let volume = engine.effectSnapshot(of: .a).volume
                 // And the track still ends by itself, which is the assertion
                 // that the rebuilt schedule is a whole schedule.
+                #if arch(x86_64)
+                let finished = log.wait(timeout: 8) {
+                #else
                 let finished = log.wait(timeout: 15) {
+                #endif
                     if case .deckFinished(.a) = $0 { return true }
                     return false
                 }
@@ -2370,7 +2403,18 @@ struct PlaybackEngineSmokeTests {
             var midRamp: Float?
             var afterOutPoint: Float?
         }
+        // The Intel CI runner starves the engine queue so hard that an
+        // effectSnapshot queue.sync can block 45 s+ (CI run 46779560791
+        // attempt 2: the body never returned inside 45 s — the sample
+        // showed the body thread parked in effectSnapshot's queue.sync).
+        // The assertions are unchanged; only the watchdog gives the
+        // starved queue more room on x86_64. A genuinely stuck queue
+        // still fails, just later.
+        #if arch(x86_64)
+        let result = await withWatchdog("droppedPlanUnbends", timeout: 120) { () -> Outcome in
+        #else
         let result = await withWatchdog("droppedPlanUnbends", timeout: 45) { () -> Outcome in
+        #endif
             var o = Outcome()
             let engine = PlaybackEngine()
             defer { engine.stopAll() }
