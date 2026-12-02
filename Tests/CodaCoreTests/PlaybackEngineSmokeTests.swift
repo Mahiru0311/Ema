@@ -1876,19 +1876,20 @@ struct PlaybackEngineSmokeTests {
                 // change). Give the poll the runway to catch the resume
                 // there; Apple Silicon keeps the tight windows. Worst case
                 // per fixture stays under the 30 s watchdog (5 + 0.3 + 14 + 8).
+                // (The timeouts are values, not a split call: Swift does not
+                // allow a trailing closure to span #if/#else/#endif.)
                 #if arch(x86_64)
-                let after = pollPosition(engine, deck: .a, past: before + 0.8, timeout: 14)
+                let resumePollTimeout: TimeInterval = 14
+                let resumeFinishTimeout: TimeInterval = 8
                 #else
-                let after = pollPosition(engine, deck: .a, past: before + 0.8, timeout: 5)
+                let resumePollTimeout: TimeInterval = 5
+                let resumeFinishTimeout: TimeInterval = 15
                 #endif
+                let after = pollPosition(engine, deck: .a, past: before + 0.8, timeout: resumePollTimeout)
                 let volume = engine.effectSnapshot(of: .a).volume
                 // And the track still ends by itself, which is the assertion
                 // that the rebuilt schedule is a whole schedule.
-                #if arch(x86_64)
-                let finished = log.wait(timeout: 8) {
-                #else
-                let finished = log.wait(timeout: 15) {
-                #endif
+                let finished = log.wait(timeout: resumeFinishTimeout) {
                     if case .deckFinished(.a) = $0 { return true }
                     return false
                 }
@@ -2410,11 +2411,14 @@ struct PlaybackEngineSmokeTests {
         // The assertions are unchanged; only the watchdog gives the
         // starved queue more room on x86_64. A genuinely stuck queue
         // still fails, just later.
+        // (The timeout is a value, not a split call: Swift does not allow
+        // a trailing closure to span #if/#else/#endif.)
         #if arch(x86_64)
-        let result = await withWatchdog("droppedPlanUnbends", timeout: 120) { () -> Outcome in
+        let droppedPlanWatchdogTimeout: TimeInterval = 120
         #else
-        let result = await withWatchdog("droppedPlanUnbends", timeout: 45) { () -> Outcome in
+        let droppedPlanWatchdogTimeout: TimeInterval = 45
         #endif
+        let result = await withWatchdog("droppedPlanUnbends", timeout: droppedPlanWatchdogTimeout) { () -> Outcome in
             var o = Outcome()
             let engine = PlaybackEngine()
             defer { engine.stopAll() }

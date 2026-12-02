@@ -317,11 +317,14 @@ struct TransitionSegmentTests {
         // PlaybackEngineSmokeTests). The assertions are unchanged; only
         // the watchdog gives the starved queue more room on x86_64.
         // A genuinely stuck queue still fails, just later.
+        // (The timeout is a value, not a split call: Swift does not allow
+        // a trailing closure to span #if/#else/#endif.)
         #if arch(x86_64)
-        let result = await withWatchdog("armingRules", timeout: 90) { () -> (Bool, Bool, Bool) in
+        let armingWatchdogTimeout: TimeInterval = 90
         #else
-        let result = await withWatchdog("armingRules", timeout: 30) { () -> (Bool, Bool, Bool) in
+        let armingWatchdogTimeout: TimeInterval = 30
         #endif
+        let result = await withWatchdog("armingRules", timeout: armingWatchdogTimeout) { () -> (Bool, Bool, Bool) in
             let engine = PlaybackEngine()
             defer { engine.stopAll() }
             guard (try? engine.loadFile(at: SegmentFixtures.outgoing, on: .a)) != nil,
