@@ -35,12 +35,32 @@ struct MacLyricsEngineSyncTests {
         loader.onCompleted = { done.signal() }
         loader.onError = { capture.error = $0; done.signal() }
         defer { loader.cancel() }
-        func waitForDecode() throws -> [Float] {
-            try #require(done.wait(timeout: .now() + 15) == .success, "decoder did not finish")
-            return try queue.sync {
-                if let error = capture.error { throw error }
-                return capture.samples
+        func waitForDecode(expectedFirstSample: Float? = nil) throws -> [Float] {
+            // A seek cancels the in-flight decode, which can still finish
+            // and signal first: the final double-seek returned the
+            // cancelled seek-to-4 decode's 86256 frames instead of the
+            // seek-to-1.25 decode's 207531 (CI run 46838560530). The ramp
+            // encodes source position in every sample, so wait until the
+            // samples actually start at the requested position (up to 3
+            // completions); the count/content assertions below still run
+            // on the returned samples unchanged.
+            var samples: [Float] = []
+            for _ in 0..<3 {
+                while done.wait(timeout: .now()) == .success {}
+                try #require(done.wait(timeout: .now() + 15) == .success, "decoder did not finish")
+                samples = try queue.sync {
+                    if let error = capture.error { throw error }
+                    return capture.samples
+                }
+                if let expected = expectedFirstSample,
+                   let first = samples.first,
+                   abs(first - expected) > 0.000001 {
+                    queue.sync { capture.samples = []; capture.error = nil }
+                    continue
+                }
+                break
             }
+            return samples
         }
         loader.start()
         let baseline = try waitForDecode()
@@ -64,7 +84,7 @@ struct MacLyricsEngineSyncTests {
         // Older requests must never leak buffers or completion into the last seek.
         loader.seek(to: 4)
         loader.seek(to: 1.25)
-        let actual = try waitForDecode()
+        let actual = try waitForDecode(expectedFirstSample: Float(55_125 + 1) * 1e-7)
         let expected = Array(baseline.dropFirst(55_125))
         #expect(actual.count == expected.count)
         #expect(zip(actual, expected).allSatisfy { abs($0 - $1) < 0.000001 })

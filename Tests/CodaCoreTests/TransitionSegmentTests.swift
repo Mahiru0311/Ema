@@ -103,8 +103,20 @@ private func withWatchdog<T>(_ label: String, timeout: TimeInterval,
     return result
 }
 
+/// The Intel CI runner can starve the AVAudioEngine probe for 45 s+
+/// (CI run 46838560530: the probe never returned inside 45 s on a loaded
+/// runner — the whole suite ran 686 s vs 473 s green — and its watchdog
+/// issue failed the test awaiting it). Give it more room on x86_64.
+/// (The timeout is a value, not a split call: Swift does not allow
+/// a trailing closure to span #if/#else/#endif.)
+#if arch(x86_64)
+private let audioOutputProbeTimeout: TimeInterval = 120
+#else
+private let audioOutputProbeTimeout: TimeInterval = 45
+#endif
+
 private let audioOutputAvailable = Task {
-    await withWatchdog("audioOutputProbe", timeout: 45) {
+    await withWatchdog("audioOutputProbe", timeout: audioOutputProbeTimeout) {
         probeAudioOutput()
     } ?? false
 }
