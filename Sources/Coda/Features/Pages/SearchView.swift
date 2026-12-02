@@ -361,8 +361,12 @@ struct SearchView: View {
         #endif
     }
 
+    #if os(iOS)
     /// Pinned top search field: always visible under the title, solid
     /// background so scrolled content never shows through behind it.
+    /// iOS-only (only the iPhone branch uses it): `Color(.systemBackground)`
+    /// does not resolve on the macOS `swift build` in CI — use the
+    /// explicit UIColor initializer, same as MineView's `mineCardFill`.
     private var topSearchField: some View {
         VStack(spacing: 0) {
             inlineSearchField
@@ -370,8 +374,9 @@ struct SearchView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 8)
         }
-        .background(Color(.systemBackground))
+        .background(Color(uiColor: .systemBackground))
     }
+    #endif
 
     @ViewBuilder
     private var searchPage: some View {
