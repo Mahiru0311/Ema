@@ -72,9 +72,12 @@ public struct IOSMainWindow: View {
     /// tapping the search tab while already on it (ShoutKit reactivation).
     @State private var searchFocusRequested = false
     @State private var searchReselectToken = 0
-    /// fix5: the search UI is a full-screen cover that slides up from
-    /// the bottom search island; the tab underneath stays on Explore.
-    @State private var showSearchCover = false
+    /// fix6: the search tab IS the unified search + Explore page (one
+    /// page, not the fix5 cover + Explore two layers). Selecting the
+    /// island — or re-tapping it — bumps this token: the page slides up
+    /// from the bottom with the page spring and the field takes focus
+    /// (iPhone only). The cover is gone entirely.
+    @State private var searchActivationToken = 0
 
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
@@ -229,43 +232,25 @@ public struct IOSMainWindow: View {
         iOS26TabView
             .tabBarMinimizeBehavior(.onScrollDown)
             .onChange(of: selectedTab) { _ in
-                // fix5: tapping the circular search island selects the
-                // tab — the search UI itself slides up from the bottom
-                // as a full-screen cover (spring), it is not the tab.
+                // fix6: tapping the circular search island selects the
+                // unified search + Explore page — the page itself slides
+                // up from the bottom (token below) and the field takes
+                // focus. No cover anymore.
                 if selectedTab == .search {
-                    presentSearchCover()
+                    searchActivationToken += 1
+                    searchFocusRequested = true
                 }
             }
             .onChange(of: searchReselectToken) { _ in
                 searchFocusRequested = true
                 // Re-tapping the island while already on the search tab
                 // does not change selection, so the token is the signal.
-                presentSearchCover()
-            }
-            .fullScreenCover(isPresented: $showSearchCover) {
-                searchCover
+                searchActivationToken += 1
             }
             .modifier(MiniPlayerAccessoryModifier(
                 transitionNamespace: nowPlayingTransition,
                 colorScheme: resolvedColorScheme
             ))
-    }
-
-    /// fix5: the search cover slides up from the bottom island with the
-    /// page spring (MorphingFAB / LiquidGlassCheatsheet morph idea: the
-    /// circle grows into the search page; the cover's own field and
-    /// chips stagger in on top). The tab underneath stays on Explore.
-    private func presentSearchCover() {
-        withAnimation(AppAnimation.pageSpring) {
-            showSearchCover = true
-        }
-    }
-
-    private var searchCover: some View {
-        NavigationStack {
-            SearchView(query: "", isOverlay: true)
-                .appDestinations()
-        }
     }
 
     /// Tab selection that also reports re-taps: tapping the already-selected
@@ -289,13 +274,15 @@ public struct IOSMainWindow: View {
                 tabStack(.home) { HomeView() }
             }
             // iOS 26 search tab: a standalone circular Liquid Glass island
-            // at the right of the bar (Kumone/ShoutKit model). fix5: the
-            // island is only the entry — tapping it slides the search UI
-            // up from the bottom as a full-screen cover (see
-            // presentSearchCover); the tab itself is pure Explore, with
-            // no search field and no chips at the top.
+            // at the right of the bar (Kumone/ShoutKit model). fix6: the
+            // island is the entry to ONE unified page — search field +
+            // hot search + Explore shelves + results, all on the tab
+            // itself (Sherry's search page model: field at the top, hot
+            // section when empty, type tabs + results when typing). The
+            // fix5 full-screen cover is deleted; the page slides up from
+            // the bottom on selection/re-tap instead (activation token).
             Tab(value: .search, role: .search) {
-                tabStack(.search) { SearchView(query: "", focusRequested: $searchFocusRequested).id(account.sessionRevision) }
+                tabStack(.search) { SearchView(query: "", focusRequested: $searchFocusRequested, activationToken: searchActivationToken).id(account.sessionRevision) }
             } label: {
                 Label("探索", systemImage: "magnifyingglass")
             }

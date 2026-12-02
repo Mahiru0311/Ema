@@ -5,8 +5,9 @@ import SwiftUI
 /// the system-background page). `Color(.secondarySystemBackground)` does
 /// not resolve under the macOS Swift build (see 4537f07), so macOS — where
 /// these views only exist for layout tests — uses the same cross-platform
-/// equivalent that fix already established.
-private var mineCardFill: Color {
+/// equivalent that fix already established. Internal so the fix6 option
+/// views (MineShowcaseOptions.swift) share the same fill.
+var mineCardFill: Color {
     #if os(iOS)
     Color(uiColor: .secondarySystemBackground)
     #else

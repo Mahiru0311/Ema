@@ -138,4 +138,123 @@ struct MineLayoutRegressionTests {
         #expect(size.height.isFinite)
     }
 }
+
+/// fix6 展示合集（自选）: eight option views, same width contract — each
+/// divides the 370pt card column it is given and never forces its own
+/// width. Fixtures are deliberately boring (real shapes, no network):
+/// the clock/heatmap from synthetic counts, the carousel/vinyl from
+/// JSON-decoded Tracks (the same minimal shape the ranking API returns).
+@Suite("Mine showcase options layout (fix6)")
+@MainActor
+struct MineShowcaseOptionsLayoutTests {
+    private func makeRecord(id: Int, name: String, plays: Int) -> PlayRecordItem {
+        let json = """
+        {"id": \(id), "name": "\(name)", "ar": [{"id": 1, "name": "周杰伦"}], "al": {"id": 1, "name": "叶惠美", "picUrl": null}}
+        """.data(using: .utf8)!
+        let track = try! JSONDecoder().decode(Track.self, from: json)
+        return PlayRecordItem(song: track, playCount: plays)
+    }
+
+    private func hostSize<V: View>(for view: V) -> NSSize {
+        NSHostingView(rootView: view.frame(width: 370)).fittingSize
+    }
+
+    @Test func listeningClockFitsPhoneWidth() {
+        var counts = [Int](repeating: 0, count: 24)
+        counts[9] = 42
+        counts[21] = 30
+        counts[22] = 18
+        let size = hostSize(for: OptionListeningClockView(hourCounts: counts, peakHour: 9))
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+        #expect(size.height > 200)
+    }
+
+    @Test func listeningClockWithNoPlaysStillFits() {
+        let size = hostSize(for: OptionListeningClockView(hourCounts: [Int](repeating: 0, count: 24), peakHour: 0))
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+    }
+
+    @Test func weekdayHourHeatmapFitsPhoneWidth() {
+        var grid = [[Int]](repeating: [Int](repeating: 0, count: 24), count: 7)
+        grid[0][9] = 12
+        grid[5][21] = 25
+        let size = hostSize(for: OptionWeekdayHourHeatmapView(counts: grid))
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+    }
+
+    @Test func yearHeatmapFitsPhoneWidth() {
+        var days: [String: TimeInterval] = [:]
+        days["2026-12-01"] = 3600
+        days["2026-12-02"] = 90
+        let size = hostSize(for: OptionYearHeatmapView(days: days))
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+    }
+
+    @Test func topSongsCarouselFitsPhoneWidth() {
+        let records = (1...5).map { makeRecord(id: $0, name: "歌 \($0)", plays: 10 - $0) }
+        let size = hostSize(for: OptionTopSongsCarouselView(records: records) {})
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+        #expect(size.height > 200)
+    }
+
+    @Test func streakCalendarFitsPhoneWidth() {
+        var days: [String: TimeInterval] = [:]
+        days["2026-12-01"] = 3600
+        days["2026-12-02"] = 90
+        let size = hostSize(for: OptionStreakCalendarView(days: days, streakDays: 2))
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+    }
+
+    @Test func monthCompareFitsPhoneWidth() {
+        let size = hostSize(for: OptionMonthCompareView(thisMonthSeconds: 3600 * 5, lastMonthSeconds: 3600 * 3))
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+    }
+
+    @Test func monthCompareWithEmptyLastMonthFits() {
+        // No last-month data: the delta pill is gone, the bars must not
+        // widen or collapse.
+        let size = hostSize(for: OptionMonthCompareView(thisMonthSeconds: 3600, lastMonthSeconds: 0))
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+    }
+
+    @Test func vinylTopSongFitsPhoneWidth() {
+        let size = hostSize(for: OptionVinylTopSongView(record: makeRecord(id: 1, name: "晴天", plays: 42)))
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+        #expect(size.height > 200)
+    }
+
+    @Test func wrappedReportFitsPhoneWidthEvenWithALongDuration() {
+        // The 44pt week number is lineLimit(1) + minimumScaleFactor(0.7):
+        // a long value must shrink, never widen the card.
+        let size = hostSize(for: OptionWrappedReportView(
+            weekDurationText: "123 小时 45 分钟",
+            totalDurationText: "1234 小时 5 分钟",
+            topSongName: "晴天",
+            topArtistName: "周杰伦"
+        ))
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+        #expect(size.height > 150)
+    }
+
+    @Test func wrappedReportWithoutTotalStillFitsPhoneWidth() {
+        let size = hostSize(for: OptionWrappedReportView(
+            weekDurationText: "0 秒",
+            totalDurationText: nil,
+            topSongName: "",
+            topArtistName: ""
+        ))
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+    }
+}
 #endif

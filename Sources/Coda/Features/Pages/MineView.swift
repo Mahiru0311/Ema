@@ -203,6 +203,17 @@ struct MineView: View {
                     showsRanking: account.provider.supports(.playRanking)
                 )
                 .padding(.horizontal, 16)
+                // fix6 展示合集（自选）: the user said the Mine page is
+                // too cluttered/messy and not good-looking enough — and
+                // told us to put ALL the better-looking pages and
+                // animations in, so she can keep a few / delete a few and
+                // arrange the layout later. So this is a buffet, not a
+                // choice: eight distinct, clearly-numbered options
+                // (MineShowcaseOptions.swift), each a separate view with
+                // its own data. Nothing here is the "chosen" design —
+                // the choice is hers next round.
+                optionsShowcase
+                    .padding(.horizontal, 16)
                 todayFooter
                     .padding(.horizontal, 16)
                 shortcutsSection
@@ -479,6 +490,98 @@ struct MineView: View {
                 ListeningHeatmapCard(days: listeningDays)
             }
         }
+    }
+
+    // MARK: - fix6 展示合集（自选）
+
+    /// fix6: the buffet. Each option is gated on its own data (ShoutKit
+    /// rule: only render groups with content) — an option with no data
+    /// simply doesn't appear, which is also how she'll see which ones
+    /// need more listening history before they mean anything.
+    private var optionsShowcase: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("更多展示 · 自选")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.primary)
+                Text("喜欢哪个就留哪个，不喜欢的告诉我删掉，之后再排版")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 4)
+            if !recents.value.isEmpty {
+                OptionListeningClockView(hourCounts: hourCounts24, peakHour: peakHour)
+                OptionWeekdayHourHeatmapView(counts: weekdayHourCounts)
+            }
+            if !listeningDays.isEmpty {
+                OptionYearHeatmapView(days: listeningDays)
+                OptionStreakCalendarView(days: listeningDays, streakDays: streakDays)
+                OptionMonthCompareView(thisMonthSeconds: monthSeconds.this, lastMonthSeconds: monthSeconds.last)
+            }
+            if !weekRecords.isEmpty {
+                OptionTopSongsCarouselView(records: Array(weekRecords.prefix(5))) { openRanking() }
+                if let topRecord = weekRecords.first {
+                    OptionVinylTopSongView(record: topRecord)
+                }
+                OptionWrappedReportView(
+                    weekDurationText: Self.formatListeningDuration(weekSeconds),
+                    totalDurationText: estimatedAllTimeSeconds == nil ? nil : Self.formatListeningDuration(estimatedAllTimeSeconds ?? 0),
+                    topSongName: weekRecords.first?.song.name ?? "",
+                    topArtistName: topArtistsByPlays.first?.name ?? ""
+                )
+            }
+        }
+    }
+
+    /// Recent-500 plays bucketed by hour of day (0..23). Drives option 1.
+    private var hourCounts24: [Int] {
+        var counts = [Int](repeating: 0, count: 24)
+        let calendar = Calendar.current
+        for item in recents.value {
+            counts[calendar.component(.hour, from: item.playedAt)] += 1
+        }
+        return counts
+    }
+
+    /// The hour with the most recent-500 plays (0..23). Drives option 1.
+    private var peakHour: Int {
+        hourCounts24.enumerated().max(by: { $0.element < $1.element })?.offset ?? 0
+    }
+
+    /// Recent-500 plays bucketed by weekday × hour: 7 rows (row 0 = Monday)
+    /// × 24 columns. Drives option 2.
+    private var weekdayHourCounts: [[Int]] {
+        var grid = [[Int]](repeating: [Int](repeating: 0, count: 24), count: 7)
+        let calendar = Calendar.current
+        for item in recents.value {
+            let weekday = calendar.component(.weekday, from: item.playedAt) // 1 = Sunday
+            let row = (weekday + 5) % 7 // Monday = 0
+            let hour = calendar.component(.hour, from: item.playedAt)
+            grid[row][hour] += 1
+        }
+        return grid
+    }
+
+    /// This month vs last month, real accumulated seconds from the local
+    /// day record. Drives option 6.
+    private var monthSeconds: (this: TimeInterval, last: TimeInterval) {
+        let calendar = Calendar.current
+        let now = Date()
+        let thisMonth = calendar.dateComponents([.year, .month], from: now)
+        let lastMonthDate = calendar.date(byAdding: .month, value: -1, to: now) ?? now
+        let lastMonth = calendar.dateComponents([.year, .month], from: lastMonthDate)
+        var thisSeconds: TimeInterval = 0
+        var lastSeconds: TimeInterval = 0
+        for (key, seconds) in listeningDays {
+            let parts = key.split(separator: "-")
+            guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]) else { continue }
+            if year == thisMonth.year && month == thisMonth.month {
+                thisSeconds += seconds
+            } else if year == lastMonth.year && month == lastMonth.month {
+                lastSeconds += seconds
+            }
+        }
+        return (thisSeconds, lastSeconds)
     }
 
     /// iKoda closing row: today at the foot of the page.
