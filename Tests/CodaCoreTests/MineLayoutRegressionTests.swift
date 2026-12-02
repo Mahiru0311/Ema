@@ -27,7 +27,9 @@ struct MineLayoutRegressionTests {
                 .frame(width: 338))
         let size = host.fittingSize
         #expect(size.width == 338)
-        #expect(size.height == 36)
+        // 36pt bar row + 6pt spacing + ~13pt caption = 55pt: the strip
+        // is the bars AND the "最近 7 天" caption, not the bars alone.
+        #expect(size.height == 55)
     }
 
     @Test func weekStripStaysNarrowWhenAllCountsAreZero() {
@@ -39,7 +41,8 @@ struct MineLayoutRegressionTests {
                 .frame(width: 338))
         let size = host.fittingSize
         #expect(size.width == 338)
-        #expect(size.height == 36)
+        // Same composition as above: 36 + 6 + ~13 caption = 55pt.
+        #expect(size.height == 55)
     }
 
     @Test func heroCardFitsPhoneWidthEvenWithALongDuration() {
