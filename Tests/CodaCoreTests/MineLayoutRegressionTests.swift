@@ -47,20 +47,71 @@ struct MineLayoutRegressionTests {
 
     @Test func heroCardFitsPhoneWidthEvenWithALongDuration() {
         // The 34pt duration is lineLimit(1) + minimumScaleFactor(0.7):
-        // a long value must shrink, never widen the card.
+        // a long value must shrink, never widen the card. fix5: the hero
+        // now carries TWO big numbers (week + all-time estimate) — both
+        // must shrink, never widen.
         let host = NSHostingView(rootView:
             ListeningHeroCard(
                 weekDurationText: "123 小时 45 分钟",
+                totalDurationText: "1234 小时 5 分钟",
                 ringProgress: 0.75,
                 streakDays: 3,
-                last7DayCounts: [0, 3, 12, 5, 0, 8, 2],
-                estimatedAllTimeText: "39 小时 35 分钟"
+                last7DayCounts: [0, 3, 12, 5, 0, 8, 2]
             )
             .frame(width: 370))
         let size = host.fittingSize
         #expect(size.width == 370)
         #expect(size.height.isFinite)
         #expect(size.height > 150)
+    }
+
+    @Test func heroCardWithoutTotalStillFitsPhoneWidth() {
+        // No estimate yet (no ranking data): the total block is gone,
+        // the card must not collapse or widen.
+        let host = NSHostingView(rootView:
+            ListeningHeroCard(
+                weekDurationText: "0 秒",
+                totalDurationText: nil,
+                ringProgress: 0,
+                streakDays: 0,
+                last7DayCounts: [0, 0, 0, 0, 0, 0, 0]
+            )
+            .frame(width: 370))
+        let size = host.fittingSize
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
+        #expect(size.height > 100)
+    }
+
+    @Test func discoverHoneycombFitsPhoneWidth() {
+        // fix5: the 发现 honeycomb (3 glass circles, middle tile dropped
+        // half a step) must fit a 370pt card column, with or without the
+        // ranking tile.
+        for showsRanking in [true, false] {
+            let host = NSHostingView(rootView:
+                DiscoverHoneycombSection(
+                    onDaily: {}, onRanking: {}, onCollections: {},
+                    showsRanking: showsRanking
+                )
+                .frame(width: 370))
+            let size = host.fittingSize
+            #expect(size.width == 370)
+            #expect(size.height.isFinite)
+        }
+    }
+
+    @Test func heatmapFitsPhoneWidth() {
+        // fix5: the 4-week heatmap (28 cells) divides the width it is
+        // given, never forces its own — same contract as the bar strip.
+        var days: [String: TimeInterval] = [:]
+        days["2026-12-01"] = 3600
+        days["2026-12-02"] = 90
+        let host = NSHostingView(rootView:
+            ListeningHeatmapCard(days: days)
+                .frame(width: 370))
+        let size = host.fittingSize
+        #expect(size.width == 370)
+        #expect(size.height.isFinite)
     }
 
     @Test func statsCardKeepsIts340WidthInsideAPhoneColumn() {

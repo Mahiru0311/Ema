@@ -29,9 +29,12 @@ import SwiftUI
 ///   weekly true listening time from the local daily record, this week's
 ///   top songs/artists from the Kugou ranking, a 7-day bar strip from the
 ///   recent 500 plays, and a "today" closing row — playlists live in
-///   Library now, so Mine shows no playlist list), the "发现" menu group
-///   (daily / play ranking / collections), and shortcut rows (FM, downloads,
-///   cloud, settings, logout). Glass stays on popups/buttons/Tab Bar, not
+///   Library now, so Mine shows no playlist list; fix5: the hero shows
+///   BOTH the weekly real time and the all-time estimate as two big
+///   numbers, plus a 4-week heatmap), the "发现" honeycomb cluster
+///   (daily / play ranking / collections — its own prominent place, not
+///   settings-style rows), and shortcut rows (FM, downloads, cloud,
+///   settings, logout). Glass stays on popups/buttons/Tab Bar, not
 ///   on list rows or cards (except the circular search button).
 ///
 /// Avatar/nickname come from the platform login-time userinfo. For Kugou the
@@ -64,6 +67,7 @@ struct MineView: View {
     /// Animated hero values (counters animate from Double, never from a
     /// String; ring trims 0 -> progress over 1.2s easeInOut).
     @State private var displayedWeekSeconds: Double = 0
+    @State private var displayedTotalSeconds: Double = 0
     @State private var displayedRingProgress: Double = 0
     /// Top safe-area inset, read from a GeometryReader in `.background`
     /// (a read-only probe: it measures without participating in layout).
@@ -189,8 +193,16 @@ struct MineView: View {
                     .padding(.horizontal, 16)
                 listeningShowcase
                     .padding(.horizontal, 16)
-                discoverSection
-                    .padding(.horizontal, 16)
+                // fix5: 发现 has its own prominent place — a honeycomb
+                // cluster, not settings-style rows (the user asked why
+                // it lived inside Settings).
+                DiscoverHoneycombSection(
+                    onDaily: { requireLogin { openDestination(.daily) } },
+                    onRanking: { requireLogin { openDestination(.playRanking) } },
+                    onCollections: { requireLogin { openDestination(.collections) } },
+                    showsRanking: account.provider.supports(.playRanking)
+                )
+                .padding(.horizontal, 16)
                 todayFooter
                     .padding(.horizontal, 16)
                 shortcutsSection
@@ -432,15 +444,16 @@ struct MineView: View {
         VStack(alignment: .leading, spacing: 16) {
             ListeningHeroCard(
                 weekDurationText: Self.formatListeningDuration(displayedWeekSeconds),
+                totalDurationText: estimatedAllTimeSeconds == nil ? nil : Self.formatListeningDuration(displayedTotalSeconds),
                 ringProgress: displayedRingProgress,
                 streakDays: streakDays,
-                last7DayCounts: last7DayCounts,
-                estimatedAllTimeText: estimatedAllTimeSeconds.map { Self.formatListeningDuration($0) }
+                last7DayCounts: last7DayCounts
             )
             .onAppear {
                 withAnimation(.easeInOut(duration: 1.2)) {
                     displayedWeekSeconds = weekSeconds
                     displayedRingProgress = min(weekSeconds / Self.weeklyGoalSeconds, 1)
+                    displayedTotalSeconds = estimatedAllTimeSeconds ?? 0
                 }
             }
             .onChange(of: weekSeconds) { newValue in
@@ -449,11 +462,21 @@ struct MineView: View {
                     displayedRingProgress = min(newValue / Self.weeklyGoalSeconds, 1)
                 }
             }
+            .onChange(of: estimatedAllTimeSeconds) { newValue in
+                withAnimation(.easeInOut(duration: 1.2)) {
+                    displayedTotalSeconds = newValue ?? 0
+                }
+            }
             if !weekRecords.isEmpty {
                 WeekTopSongsCard(records: Array(weekRecords.prefix(3))) { openRanking() }
             }
             if !topArtistsByPlays.isEmpty {
                 TopArtistsCard(entries: topArtistsByPlays)
+            }
+            // fix5: 4-week heatmap from the real local day record — only
+            // once there is at least one day of data.
+            if !listeningDays.isEmpty {
+                ListeningHeatmapCard(days: listeningDays)
             }
         }
     }
@@ -497,69 +520,6 @@ struct MineView: View {
         } catch {
             weekRecords = []
         }
-    }
-
-    // MARK: - Discover menu (MeloX SettingsHomeSectionCard model)
-
-    /// One new group after the playlists, before the shortcuts. Only rows
-    /// whose SF Symbol is already used somewhere in Ema: `calendar` (daily),
-    /// `chart.bar.xaxis` (play ranking), `star.fill` (collections). No icon
-    /// for 排行榜 could be verified in the codebase, so that row is left out
-    /// rather than invented.
-    private var discoverSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("发现")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 14)
-            VStack(spacing: 0) {
-                discoverRow(title: "每日推荐", subtitle: "每日为你推荐", icon: "calendar") {
-                    requireLogin { openDestination(.daily) }
-                }
-                Divider().padding(.leading, 58)
-                if account.provider.supports(.playRanking) {
-                    discoverRow(title: "播放排行", subtitle: "本周 / 总榜", icon: "chart.bar.xaxis") {
-                        requireLogin { openDestination(.playRanking) }
-                    }
-                    Divider().padding(.leading, 58)
-                }
-                discoverRow(title: "我的收藏", subtitle: "歌单 / 专辑 / 歌手汇总", icon: "star.fill") {
-                    requireLogin { openDestination(.collections) }
-                }
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
-            )
-        }
-    }
-
-    private func discoverRow(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.primary)
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 13)
-            .frame(minHeight: 68)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Shortcuts (FM / downloads / cloud / settings / logout)

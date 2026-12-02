@@ -109,23 +109,24 @@ struct WeekBarStrip: View {
     }
 }
 
-/// The listening hero card: this week's true listening time + goal ring,
-/// streak, the 7-day strip, and the estimated all-time total.
+/// The listening hero card: this week's true listening time AND the
+/// all-time total, side by side in one Replay-style card (fix5).
 ///
 /// All numbers arrive pre-computed (MineView owns the stores and the
-/// animation state); the card only lays them out. `weekDurationText` is the
-/// already-formatted true week time; `estimatedAllTimeText` is the formatted
-/// all-time estimate or nil — it is shown ONLY with the "估算" label and the
-/// footnote saying skips inflate it (Melodius rule: real listening time is
-/// actual milliseconds played, never a duration sum presented as truth).
+/// animation state); the card only lays them out. `weekDurationText` is
+/// the already-formatted true week time; `totalDurationText` is the
+/// formatted all-time estimate or nil — it is shown ONLY with the "估算"
+/// pill and the footnote saying skips inflate it (Melodius rule: real
+/// listening time is actual milliseconds played, never a duration sum
+/// presented as truth).
 struct ListeningHeroCard: View {
     let weekDurationText: String
+    /// Formatted all-time estimate, or nil when there is nothing to estimate.
+    let totalDurationText: String?
     /// 0...1 against the 7-hour weekly goal.
     let ringProgress: Double
     let streakDays: Int
     let last7DayCounts: [Int]
-    /// Formatted all-time estimate, or nil when there is nothing to estimate.
-    let estimatedAllTimeText: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -167,6 +168,32 @@ struct ListeningHeroCard: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if let totalDurationText {
+                Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text("总共听歌")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text("估算")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Theme.accent.opacity(0.12), in: Capsule())
+                    }
+                    Text(totalDurationText)
+                        .font(.system(size: 34, weight: .bold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text("按播放次数 × 歌曲时长估算，切歌、跳过会高估，仅供参考。")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
             if streakDays >= 1 {
                 HStack(spacing: 6) {
                     Image(systemName: "flame.fill")
@@ -182,14 +209,6 @@ struct ListeningHeroCard: View {
                 .staggerAppear(index: 1)
             }
             WeekBarStrip(counts: last7DayCounts)
-            if let estimatedAllTimeText {
-                Text("全部播放约 \(estimatedAllTimeText)（估算）")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("按播放次数 × 歌曲时长估算，切歌、跳过会高估，仅供参考。")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
         }
         .padding(16)
         .background {
@@ -288,6 +307,142 @@ struct TopArtistsCard: View {
                 .staggerAppear(index: index)
             }
             Text("按播放次数聚合")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .background {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(mineCardFill)
+        }
+    }
+}
+
+/// fix5: 发现 gets its own prominent place on the Mine page — a honeycomb
+/// cluster, not settings-style rows (the user asked why it lived inside
+/// Settings). Three real destinations as large glass circles in
+/// hex-staggered rows: the middle tile drops half a step, the Apple Watch
+/// honeycomb packing (HexGrid `Layout` hex math + WatchSpringboard
+/// center-magnification idea, own implementation — no borrowed code).
+/// Tiles spring in one after another (40–60ms stagger, apple-ui-craft
+/// rule) and shrink to 0.9 while pressed with a spring. No blue/purple
+/// anywhere; accent only.
+struct DiscoverHoneycombSection: View {
+    let onDaily: () -> Void
+    let onRanking: () -> Void
+    let onCollections: () -> Void
+    /// Whether the ranking tile renders (provider supports playRanking).
+    let showsRanking: Bool
+
+    private struct Tile {
+        let title: String
+        let icon: String
+        let action: () -> Void
+    }
+
+    private var tiles: [Tile] {
+        var list = [Tile(title: "每日推荐", icon: "calendar", action: onDaily)]
+        if showsRanking {
+            list.append(Tile(title: "播放排行", icon: "chart.bar.xaxis", action: onRanking))
+        }
+        list.append(Tile(title: "我的收藏", icon: "star.fill", action: onCollections))
+        return list
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("发现")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 14)
+            HStack(alignment: .top, spacing: 28) {
+                ForEach(Array(tiles.enumerated()), id: \.offset) { index, tile in
+                    Button(action: tile.action) {
+                        VStack(spacing: 8) {
+                            ZStack {
+                                Image(systemName: tile.icon)
+                                    .font(.system(size: 28, weight: .medium))
+                                    .foregroundStyle(Theme.accent)
+                            }
+                            .frame(width: 84, height: 84)
+                            .compatGlass(in: Circle())
+                            Text(tile.title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                    .buttonStyle(HoneycombPressStyle())
+                    // Hex stagger: odd tiles drop half a step, like the
+                    // Watch honeycomb's offset rows.
+                    .padding(.top, index % 2 == 1 ? 26 : 0)
+                    .staggerAppear(index: index)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+/// Spring press for honeycomb tiles (Apple Watch tile feel): shrink to
+/// 0.9 while pressed, spring back on release.
+private struct HoneycombPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .animation(AppAnimation.snappy, value: configuration.isPressed)
+    }
+}
+
+/// fix5: 4-week listening heatmap (HeatmapKit / Melodius idea, own
+/// implementation): 28 days of real listened minutes from the local day
+/// map, intensity buckets in the accent red. Pure view over the day map —
+/// keys are `yyyy-MM-dd` (ListeningStatsStore.dayKey). Days with no record
+/// are the faintest cell; the card only renders when the map is
+/// non-empty (MineView gates it), so an empty heatmap never shows.
+struct ListeningHeatmapCard: View {
+    /// Day key (`yyyy-MM-dd`) -> real listened seconds.
+    let days: [String: TimeInterval]
+
+    /// 4 weeks, oldest first; each week oldest day first, last cell today.
+    private var weeks: [[Date]] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        return (0..<4).map { weekOffset in
+            (0..<7).map { dayOffset in
+                let daysAgo = (3 - weekOffset) * 7 + (6 - dayOffset)
+                return calendar.date(byAdding: .day, value: -daysAgo, to: today) ?? today
+            }
+        }
+    }
+
+    private func intensity(for date: Date) -> Double {
+        let seconds = days[ListeningStatsStore.dayKey(for: date)] ?? 0
+        if seconds <= 0 { return 0.08 }
+        if seconds < 600 { return 0.3 }
+        if seconds < 1800 { return 0.55 }
+        if seconds < 3600 { return 0.8 }
+        return 1
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("听歌热力")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.primary)
+            VStack(spacing: 6) {
+                ForEach(Array(weeks.enumerated()), id: \.offset) { weekIndex, week in
+                    HStack(spacing: 6) {
+                        ForEach(Array(week.enumerated()), id: \.offset) { dayIndex, date in
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Theme.accent.opacity(intensity(for: date)))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 12)
+                                .staggerAppear(index: weekIndex * 7 + dayIndex)
+                        }
+                    }
+                }
+            }
+            Text("近 4 周 · 颜色越深听得越多")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

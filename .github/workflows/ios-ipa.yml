@@ -7,7 +7,7 @@ name: iOS IPA
 # committed under releases/ by the push script.
 on:
   push:
-    branches: [ema-phase0, ema-phase1, ema-polish, ema-fix1, ema-fix2, ema-fix3, ema-fix4, main]
+    branches: [ema-phase0, ema-phase1, ema-polish, ema-fix1, ema-fix2, ema-fix3, ema-fix4, ema-fix5, main]
   workflow_dispatch:
 
 permissions:
@@ -26,7 +26,7 @@ jobs:
 
       - name: Build unsigned iOS IPA
         run: |
-          VERSION="0.3.4"
+          VERSION="0.3.5"
           BUILD_NUMBER=$(git rev-list --count HEAD)
           echo "VERSION=$VERSION BUILD_NUMBER=$BUILD_NUMBER"
           xcodebuild -workspace ios/CodaIOS.xcworkspace -scheme CodaIOS \
@@ -45,6 +45,6 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Ema-iOS-0.3.4
-          path: Ema-iOS-0.3.4.ipa
+          name: Ema-iOS-0.3.5
+          path: Ema-iOS-0.3.5.ipa
           if-no-files-found: error

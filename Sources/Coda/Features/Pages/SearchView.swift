@@ -265,21 +265,31 @@ struct SearchView: View {
     @Namespace private var chipsNamespace
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
-    init(query: String, focusRequested: Binding<Bool> = .constant(false)) {
+    /// fix5: presented from the bottom search island as a full-screen
+    /// cover (slides up with a spring). In overlay mode the field lives
+    /// at the top of the presented view, chips are the 热搜/suggestions,
+    /// and there is a 取消 button; in tab mode (iPhone) there is no
+    /// field and no chips at all — the tab is pure Explore.
+    private let isOverlay: Bool
+    @Environment(\.dismiss) private var dismiss
+    init(query: String, focusRequested: Binding<Bool> = .constant(false), isOverlay: Bool = false) {
         _focusRequested = focusRequested
         _model = StateObject(wrappedValue: SearchViewModel(query: query))
         _searchText = State(initialValue: query)
+        self.isOverlay = isOverlay
     }
 
     var body: some View {
         searchPageWithTopField
         .onAppear {
-            // ShoutKit model: entering the search tab should put the keyboard
-            // straight into the search field. First appearance only, so
-            // returning from a pushed destination does not re-raise it;
-            // iPad never auto-focuses (sidebar entry must not raise it).
+            // fix5: the keyboard goes straight into the field only in
+            // the overlay cover. The iPhone tab has no field anymore, so
+            // there is nothing to focus there; iPad never auto-focuses
+            // (sidebar entry must not raise it) and macOS uses the
+            // focusRequested binding instead.
             guard !didInitialSearchFocus else { return }
             didInitialSearchFocus = true
+            guard isOverlay else { return }
             #if os(iOS)
             if UIDevice.current.userInterfaceIdiom == .phone {
                 searchFocused = true
@@ -310,9 +320,7 @@ struct SearchView: View {
         .onChange(of: searchText) { newValue in
             model.setQuery(newValue)
         }
-        .appRootNavigationTitle(searchText.isEmpty
-                                ? String(localized: "探索")
-                                : String(localized: "搜索：\(searchText)"))
+        .appRootNavigationTitle(pageTitle)
         .task(id: "\(model.tab.rawValue):\(searchText)") {
             do { try await Task.sleep(nanoseconds: 400_000_000) } catch { return }
             await model.load(tab: model.tab)
@@ -336,6 +344,13 @@ struct SearchView: View {
         }
     }
 
+    /// The cover says 搜索, the tab says 探索.
+    private var pageTitle: String {
+        if !searchText.isEmpty { return String(localized: "搜索：\(searchText)") }
+        if isOverlay { return String(localized: "搜索") }
+        return String(localized: "探索")
+    }
+
     /// iPhone search field (fix4): the system `.searchable` field is what
     /// the search-role tab morphs into a floating bottom capsule that covers
     /// the cards, with no field at the top and the title scrolled away
@@ -344,14 +359,22 @@ struct SearchView: View {
     /// below, results below. The circular glass island stays as the tab
     /// entry (role: .search) and focuses this field on selection/re-tap
     /// via `focusRequested`. iPad keeps the system field + its inline field.
+    ///
+    /// fix5: the tab is pure Explore now — no resident field, no chips at
+    /// the top ("上面有那么多干什么"). The field lives only in the overlay
+    /// cover, presented from the bottom search island (see IOSMainWindow).
     @ViewBuilder
     private var searchPageWithTopField: some View {
         #if os(iOS)
         if UIDevice.current.userInterfaceIdiom == .phone {
-            searchPage
-                .safeAreaInset(edge: .top) {
-                    topSearchField
-                }
+            if isOverlay {
+                searchPage
+                    .safeAreaInset(edge: .top) {
+                        topSearchField
+                    }
+            } else {
+                searchPage
+            }
         } else {
             searchPage
                 .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索歌曲、歌手、专辑、歌单")
@@ -369,10 +392,19 @@ struct SearchView: View {
     /// explicit UIColor initializer, same as MineView's `mineCardFill`.
     private var topSearchField: some View {
         VStack(spacing: 0) {
-            inlineSearchField
-                .padding(.horizontal, Theme.Layout.contentInset)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
+            HStack(spacing: 8) {
+                inlineSearchField
+                // fix5 overlay only: the cover is dismissed from here,
+                // next to the field — the native iOS search pattern.
+                if isOverlay {
+                    Button("取消") { dismiss() }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+            .padding(.horizontal, Theme.Layout.contentInset)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
         }
         .background(Color(uiColor: .systemBackground))
     }
@@ -459,11 +491,16 @@ struct SearchView: View {
                         .pageHeaderTopPadding(8)
                 }
                 #endif
-                if !searchKeywords.isEmpty {
+                // fix5: chips (热搜 / suggestions) render wherever a
+                // search field is on screen — the overlay cover, iPad,
+                // macOS. The iPhone tab has no field anymore, so it
+                // shows none and only while typing (the empty-query
+                // 热搜 lives in overlaySuggestions below).
+                if showsChips, !searchText.trimmingCharacters(in: .whitespaces).isEmpty, !searchKeywords.isEmpty {
                     keywordChips
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("searchKeywordChips")
-                        .accessibilityLabel(searchText.isEmpty ? "热搜" : "搜索建议")
+                        .accessibilityLabel("搜索建议")
                 }
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                     tabPicker
@@ -482,13 +519,60 @@ struct SearchView: View {
                     }
                     .contentCrossfade(on: model.tab)
                     .loadingCrossfade(model.isLoading && currentEmpty)
+                } else if isOverlay {
+                    // Overlay cover with no query yet: hot-search
+                    // suggestions, not the Explore shelves (the shelves
+                    // are the page underneath the cover).
+                    overlaySuggestions
                 } else {
                     // 探索 has no separate 精选 page in any layout: browse here.
                     ExploreShelves()
                 }
-                PlayerClearanceSpacer()
+                // The cover has no mini player underneath it, so it
+                // needs no player clearance.
+                if !isOverlay {
+                    PlayerClearanceSpacer()
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Chips render wherever a search field is on screen. The iPhone tab
+    /// has no field anymore (fix5), so it shows none; the overlay cover,
+    /// iPad and macOS keep them.
+    private var showsChips: Bool {
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .phone { return isOverlay }
+        return true
+        #else
+        return true
+        #endif
+    }
+
+    /// fix5 overlay, empty query: 热搜 chips as suggestions (the same
+    /// hot keywords the tab used to show at the top) under a header, or
+    /// a hint while they are still loading.
+    private var overlaySuggestions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if searchKeywords.isEmpty {
+                Text("输入歌名、歌手或专辑名开始搜索")
+                    .font(Theme.Typography.secondary)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    .padding(.top, 8)
+            } else {
+                Text("热门搜索")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    .staggerAppear(index: 0)
+                keywordChips
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("searchKeywordChips")
+                    .accessibilityLabel("热搜")
+                    .staggerAppear(index: 1)
+            }
         }
     }
 

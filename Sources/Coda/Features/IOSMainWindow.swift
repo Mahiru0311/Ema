@@ -72,6 +72,9 @@ public struct IOSMainWindow: View {
     /// tapping the search tab while already on it (ShoutKit reactivation).
     @State private var searchFocusRequested = false
     @State private var searchReselectToken = 0
+    /// fix5: the search UI is a full-screen cover that slides up from
+    /// the bottom search island; the tab underneath stays on Explore.
+    @State private var showSearchCover = false
 
     @State private var showLogin = false
     @State private var homePath: [Destination] = []
@@ -225,11 +228,44 @@ public struct IOSMainWindow: View {
     private var tabInterface: some View {
         iOS26TabView
             .tabBarMinimizeBehavior(.onScrollDown)
-            .onChange(of: searchReselectToken) { _ in searchFocusRequested = true }
+            .onChange(of: selectedTab) { _ in
+                // fix5: tapping the circular search island selects the
+                // tab — the search UI itself slides up from the bottom
+                // as a full-screen cover (spring), it is not the tab.
+                if selectedTab == .search {
+                    presentSearchCover()
+                }
+            }
+            .onChange(of: searchReselectToken) { _ in
+                searchFocusRequested = true
+                // Re-tapping the island while already on the search tab
+                // does not change selection, so the token is the signal.
+                presentSearchCover()
+            }
+            .fullScreenCover(isPresented: $showSearchCover) {
+                searchCover
+            }
             .modifier(MiniPlayerAccessoryModifier(
                 transitionNamespace: nowPlayingTransition,
                 colorScheme: resolvedColorScheme
             ))
+    }
+
+    /// fix5: the search cover slides up from the bottom island with the
+    /// page spring (MorphingFAB / LiquidGlassCheatsheet morph idea: the
+    /// circle grows into the search page; the cover's own field and
+    /// chips stagger in on top). The tab underneath stays on Explore.
+    private func presentSearchCover() {
+        withAnimation(AppAnimation.pageSpring) {
+            showSearchCover = true
+        }
+    }
+
+    private var searchCover: some View {
+        NavigationStack {
+            SearchView(query: "", isOverlay: true)
+                .appDestinations()
+        }
     }
 
     /// Tab selection that also reports re-taps: tapping the already-selected
@@ -253,10 +289,11 @@ public struct IOSMainWindow: View {
                 tabStack(.home) { HomeView() }
             }
             // iOS 26 search tab: a standalone circular Liquid Glass island
-            // at the right of the bar (Kumone/ShoutKit model). Tapping it
-            // selects the tab and focuses the pinned top search field in
-            // SearchView (fix4: the system `.searchable` field it used to
-            // morph into floated at the bottom over the cards).
+            // at the right of the bar (Kumone/ShoutKit model). fix5: the
+            // island is only the entry — tapping it slides the search UI
+            // up from the bottom as a full-screen cover (see
+            // presentSearchCover); the tab itself is pure Explore, with
+            // no search field and no chips at the top.
             Tab(value: .search, role: .search) {
                 tabStack(.search) { SearchView(query: "", focusRequested: $searchFocusRequested).id(account.sessionRevision) }
             } label: {

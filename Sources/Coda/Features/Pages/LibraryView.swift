@@ -7,7 +7,6 @@ struct LibraryView: View {
     @Environment(\.openDestination) private var openDestination
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var recents = SidebarResources.recents
-    @State private var showSettings = false
     @State private var showNewPlaylist = false
     @State private var newPlaylistName = ""
 
@@ -33,33 +32,8 @@ struct LibraryView: View {
             await account.refreshLibrary(force: force)
             if account.provider.supports(.collectionArtists) { await account.refreshSublists(force: force) }
         }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .accessibilityLabel("设置")
-            }
-        }
-        .sheet(isPresented: $showSettings) {
-            NavigationStack {
-                SettingsView()
-                    .navigationTitle("设置")
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") {
-                                showSettings = false
-                            }
-                        }
-                    }
-            }
-            .environment(\.openDestination, { destination in
-                showSettings = false
-                openDestination(destination)
-            })
-        }
+        // fix5: no settings gear here anymore — Settings lives on the
+        // Mine page only, it is not duplicated on Library.
         .alert("新建歌单", isPresented: $showNewPlaylist) {
             TextField("歌单名称", text: $newPlaylistName)
             Button("创建") {
