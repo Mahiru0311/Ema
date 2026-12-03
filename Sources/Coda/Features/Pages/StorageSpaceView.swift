@@ -1,66 +1,44 @@
 import SwiftUI
 
-/// Storage sections shown inline in Settings. Dialogs and lifecycle work are
-/// hosted on the Form by `storageSpaceHost`, since iOS dismisses Section-hosted
-/// presentations when the List re-renders.
+/// Dedicated full-screen page for storage overview, automatic cache
+/// cleanup on launch, song-cache policy, and per-item cache clearing.
 @MainActor
-struct StorageSpaceSections: View {
+struct StorageAndCacheView: View {
     @ObservedObject var model: StorageSpaceModel
-    @Binding var pendingDeletion: StorageItem?
-    var automaticLimitMB: Int?
+    @Binding var automaticLimitMB: Int?
     let onManageDownloads: () -> Void
+
     @EnvironmentObject private var settings: SettingsManager
+    @State private var pendingDeletion: StorageItem?
+    @State private var confirmClearAll = false
 
     var body: some View {
-        Group {
+        Form {
+            StorageOverviewSection(
+                model: model,
+                onClearAll: { confirmClearAll = true },
+                onManageDownloads: onManageDownloads
+            )
+
             Section {
-                VStack(alignment: .leading, spacing: Theme.Spacing.control) {
-                    if let capacity = model.snapshot?.device {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(deviceName).font(Theme.Typography.cardTitle)
-                                Spacer()
-                                capacityText(capacity)
-                            }
-                            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                                Text(deviceName).font(Theme.Typography.cardTitle)
-                                capacityText(capacity)
-                            }
-                        }
-                        StorageCapacityBar(capacity: capacity, appBytes: model.snapshot?.appBytes ?? 0)
-                    } else if model.isLoading {
-                        HStack { ProgressView(); Text("正在计算存储空间…").foregroundStyle(.secondary) }
-                    } else {
-                        Text("暂时无法读取设备容量").foregroundStyle(.secondary)
+                Toggle(isOn: $settings.autoClearCacheOnLaunch) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                        Text("打开应用时自动清除所有缓存")
+                        Text("每次打开 Ema 时自动清理歌曲缓存、图片缓存与临时文件，保留已下载歌曲")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .padding(.vertical, Theme.Spacing.tight)
+                .accessibilityLabel("打开应用时自动清除所有缓存")
+            } header: {
+                Text("自动清理")
+            } footer: {
+                Text("开启后，每次播放未下载的在线歌曲将重新缓冲，不会长期占用手机空间。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+            }
 
-                LabeledContent {
-                    Text(model.snapshot.map { format($0.appBytes) } ?? "—")
-                        .font(Theme.Typography.body.weight(.semibold)).monospacedDigit()
-                } label: {
-                    Label(model.snapshot?.partial == true ? String(localized: "已统计的 Coda 占用") : String(localized: "Coda 占用"),
-                          systemImage: "internaldrive")
-                }
-
-                Button(action: onManageDownloads) {
-                    HStack {
-                        Label("已下载", systemImage: "arrow.down.circle")
-                        Spacer()
-                        Text(size(.downloads)).foregroundStyle(.secondary).monospacedDigit()
-                        DisclosureChevron()
-                    }
-                    .foregroundStyle(.primary)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("storageManageDownloads")
-
-                ForEach(StorageItem.visible, id: \.self) { item in
-                    itemRow(item)
-                }
-
+            Section {
                 #if os(macOS)
                 LabeledContent {
                     Picker("歌曲缓存上限", selection: $settings.audioCacheLimit) {
@@ -76,7 +54,12 @@ struct StorageSpaceSections: View {
                 }
                 #else
                 Toggle(isOn: $settings.enableAudioCache) {
-                    Label("歌曲缓存", systemImage: "slider.horizontal.3")
+                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                        Text("边听边存（歌曲缓存）")
+                        Text("关闭后播放在线歌曲不再写入本地缓存")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 if settings.enableAudioCache {
                     Picker(selection: cacheLimitSelection) {
@@ -89,43 +72,53 @@ struct StorageSpaceSections: View {
                             Text(format(Int64(megabytes) * 1_000_000)).tag(megabytes)
                         }
                     } label: {
-                        Label("上限", systemImage: "arrow.up.to.line")
+                        Label("缓存上限", systemImage: "arrow.up.to.line")
                     }
                 }
                 #endif
-
-                if let message = model.message ?? (model.snapshot?.partial == true ? String(localized: "部分存储信息不可用") : nil) {
-                    Text(message).font(Theme.Typography.caption).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
-                }
             } header: {
-                Text("存储空间")
-            } footer: {
-                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                    if let other = model.snapshot?.otherAccountDownloads, other > 0 {
-                        Text("其他账号的下载占用 \(format(other))。")
-                    }
-                    Text("可删除的项目会在需要时重新获取或生成；最近 10 分钟内写入的歌曲与临时文件会暂时保留。账号资料在退出登录后删除，下载索引随已下载歌曲一同删除。")
-                }
-                .font(Theme.Typography.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("歌曲缓存策略")
             }
+
+            StorageItemsSection(
+                model: model,
+                pendingDeletion: $pendingDeletion
+            )
         }
+        .pageFormStyle()
+        .navigationTitle("存储与清除缓存")
+        .confirmationDialog(
+            "清除所有缓存？",
+            isPresented: $confirmClearAll,
+            titleVisibility: .visible
+        ) {
+            Button("清除所有缓存", role: .destructive) {
+                Task { await model.clearAllCaches() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清除歌曲缓存、图片缓存、网络缓存与临时文件，已下载歌曲与账号登录状态会完整保留。")
+        }
+        .storageSpaceHost(
+            model: model,
+            pendingDeletion: $pendingDeletion,
+            automaticLimitMB: $automaticLimitMB
+        )
     }
 
-    private var busy: Bool { model.isLoading || model.isClearing }
     #if os(iOS)
-    /// Tag 0 is the automatic limit; the rest are megabytes.
     private var cacheLimitSelection: Binding<Int> {
-        Binding(get: { settings.audioCacheAutomatic ? 0 : settings.audioCacheSizeMB },
-                set: { value in
-                    if value == 0 { settings.audioCacheAutomatic = true }
-                    else { settings.audioCacheAutomatic = false; settings.audioCacheSizeMB = value }
-                })
+        Binding(
+            get: { settings.audioCacheAutomatic ? 0 : settings.audioCacheSizeMB },
+            set: { value in
+                if value == 0 { settings.audioCacheAutomatic = true }
+                else { settings.audioCacheAutomatic = false; settings.audioCacheSizeMB = value }
+            }
+        )
     }
+
     private var manualCacheLimitsMB: [Int] {
         var sizes = [500, 1_000, 2_000, 5_000, 10_000]
-        // A size chosen on the old slider stays selectable until it is changed.
         if !settings.audioCacheAutomatic, !sizes.contains(settings.audioCacheSizeMB) {
             sizes.append(settings.audioCacheSizeMB)
             sizes.sort()
@@ -133,6 +126,92 @@ struct StorageSpaceSections: View {
         return sizes
     }
     #endif
+
+    private func format(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+@MainActor
+private struct StorageOverviewSection: View {
+    @ObservedObject var model: StorageSpaceModel
+    let onClearAll: () -> Void
+    let onManageDownloads: () -> Void
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+                if let capacity = model.snapshot?.device {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(deviceName).font(Theme.Typography.cardTitle)
+                            Spacer()
+                            capacityText(capacity)
+                        }
+                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                            Text(deviceName).font(Theme.Typography.cardTitle)
+                            capacityText(capacity)
+                        }
+                    }
+                    StorageCapacityBar(capacity: capacity, appBytes: model.snapshot?.appBytes ?? 0)
+                } else if model.isLoading {
+                    HStack { ProgressView(); Text("正在计算存储空间…").foregroundStyle(.secondary) }
+                } else {
+                    Text("暂时无法读取设备容量").foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, Theme.Spacing.tight)
+
+            LabeledContent {
+                Text(model.snapshot.map { format($0.appBytes) } ?? "—")
+                    .font(Theme.Typography.body.weight(.semibold)).monospacedDigit()
+            } label: {
+                Label(model.snapshot?.partial == true ? String(localized: "已统计的 Ema 占用") : String(localized: "Ema 占用"),
+                      systemImage: "internaldrive")
+            }
+
+            Button(action: onManageDownloads) {
+                HStack {
+                    Label("已下载", systemImage: "arrow.down.circle")
+                    Spacer()
+                    Text(size(.downloads)).foregroundStyle(.secondary).monospacedDigit()
+                    DisclosureChevron()
+                }
+                .foregroundStyle(.primary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("storageManageDownloads")
+
+            Button(role: .destructive, action: onClearAll) {
+                HStack {
+                    if model.isClearing && model.clearingCategory == nil && model.clearingAppData == nil {
+                        ProgressView().controlSize(.small)
+                        Text("正在清除缓存…")
+                    } else {
+                        Label("一键清除所有缓存", systemImage: "trash")
+                            .font(Theme.Typography.body.weight(.medium))
+                    }
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .disabled(model.isLoading || model.isClearing)
+
+            if let message = model.message ?? (model.snapshot?.partial == true ? String(localized: "部分存储信息不可用") : nil) {
+                Text(message).font(Theme.Typography.caption).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
+            }
+        } header: {
+            Text("存储概览")
+        } footer: {
+            if let other = model.snapshot?.otherAccountDownloads, other > 0 {
+                Text("其他账号的下载占用 \(format(other))。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var deviceName: String {
         #if os(macOS)
         return "Mac"
@@ -140,15 +219,48 @@ struct StorageSpaceSections: View {
         return UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         #endif
     }
+
     private func size(_ category: StorageCategory) -> String {
         guard let snapshot = model.snapshot, !snapshot.unavailableCategories.contains(category) else { return "—" }
         return format(snapshot[category])
     }
-    private func format(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+
+    private func format(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
     private func capacityText(_ capacity: DeviceStorageCapacity) -> some View {
         Text("已用 \(format(capacity.used))，共 \(format(capacity.total))")
             .font(Theme.Typography.secondary).foregroundStyle(.secondary).monospacedDigit()
     }
+}
+
+@MainActor
+private struct StorageItemsSection: View {
+    @ObservedObject var model: StorageSpaceModel
+    @Binding var pendingDeletion: StorageItem?
+
+    var body: some View {
+        Section {
+            ForEach(StorageItem.visible, id: \.self) { item in
+                itemRow(item)
+            }
+        } header: {
+            Text("分项缓存与数据")
+        } footer: {
+            Text("可删除的项目会在需要时重新获取或生成；最近 10 分钟内写入的歌曲与临时文件会暂时保留。账号资料在退出登录后删除，下载索引随已下载歌曲一同删除。")
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var busy: Bool { model.isLoading || model.isClearing }
+
+    private func format(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
     private func bytes(_ item: StorageItem) -> Int64? {
         guard let snapshot = model.snapshot else { return nil }
         switch item {
@@ -158,16 +270,17 @@ struct StorageSpaceSections: View {
             return snapshot.unavailableCategories.contains(.appData) ? nil : snapshot.appData[kind] ?? 0
         }
     }
+
     private func isClearing(_ item: StorageItem) -> Bool {
         switch item {
         case .cache(let category): model.clearingCategory == category
         case .appData(let kind): model.clearingAppData == kind
         }
     }
+
     private func itemRow(_ item: StorageItem) -> some View {
         let size = bytes(item)
         return HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.control) {
-            // The detail sits in the label title so it aligns under the title, not the icon.
             Label {
                 VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
                     HStack(alignment: .firstTextBaseline) {
@@ -298,7 +411,7 @@ extension AppDataKind {
         case .diagnostics: String(localized: "播放过渡采样、调试记录与登录诊断，仅用于排查问题。")
         case .offlineIndex: String(localized: "已下载歌曲的索引、歌词与封面，删除下载时一并移除。")
         case .account: String(localized: "登录凭据、账号信息与设备标识，退出登录后删除。")
-        case .application: String(localized: "Coda 程序本身，卸载应用后释放。")
+        case .application: String(localized: "Ema 程序本身，卸载应用后释放。")
         case .other: String(localized: "偏好设置、播放队列与系统生成的启动快照。")
         }
     }

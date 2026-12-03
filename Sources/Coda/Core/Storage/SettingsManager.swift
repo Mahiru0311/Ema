@@ -117,6 +117,7 @@ final class SettingsManager: ObservableObject {
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
+        static let autoClearCacheOnLaunch = "settings.autoClearCacheOnLaunch"
     }
 
     @Published var audioQuality: AudioQuality {
@@ -138,6 +139,12 @@ final class SettingsManager: ObservableObject {
     /// retain completed remote playback for future requests.
     @Published var enableAudioCache: Bool {
         didSet { UserDefaults.standard.set(enableAudioCache, forKey: Keys.enableAudioCache) }
+    }
+
+    /// Automatically clear all song, image, network, and temporary caches
+    /// whenever the app launches (preserves downloaded tracks and login state).
+    @Published var autoClearCacheOnLaunch: Bool {
+        didSet { UserDefaults.standard.set(autoClearCacheOnLaunch, forKey: Keys.autoClearCacheOnLaunch) }
     }
 
     /// Size the song cache from the device's free space instead of
@@ -300,6 +307,7 @@ final class SettingsManager: ObservableObject {
         audioQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
         alwaysHighestAudioQuality = defaults.bool(forKey: Keys.highestQuality)
         enableAudioCache = defaults.object(forKey: Keys.enableAudioCache) as? Bool ?? true
+        autoClearCacheOnLaunch = defaults.bool(forKey: Keys.autoClearCacheOnLaunch)
         // A size somebody chose stays chosen; the untouched default becomes automatic.
         audioCacheAutomatic = defaults.object(forKey: Keys.audioCacheAutomatic) as? Bool
             ?? (defaults.object(forKey: Keys.audioCacheSizeMB) as? Int).map { $0 == AudioCache.defaultMaximumSizeMB } ?? true

@@ -113,6 +113,9 @@ public struct IOSMainWindow: View {
                 _ = await ArtworkFlowRenderer.prepared()
             }
             .task {
+                if settings.autoClearCacheOnLaunch {
+                    await StorageSpaceModel.clearAllCachesOnLaunch()
+                }
                 await DownloadManager.shared.start()
                 await account.bootstrap()
                 if settings.autoCheckUpdates {

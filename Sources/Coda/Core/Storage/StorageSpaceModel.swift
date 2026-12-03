@@ -168,4 +168,40 @@ final class StorageSpaceModel: ObservableObject {
         } catch { message = String(localized: "缓存清除失败") }
         await reload(clearMessage: false)
     }
+
+    /// Clears all song, image, network, and temporary caches at once while
+    /// preserving downloaded tracks and account credentials.
+    func clearAllCaches() async {
+        guard !isClearing, !isLoading else { return }
+        isClearing = true
+        message = nil
+        defer { isClearing = false }
+        await Self.performClearAllCaches(respectInUseWindow: true)
+        message = String(localized: "已清除所有缓存")
+        await reload(clearMessage: false)
+    }
+
+    /// Called at app launch when `SettingsManager.autoClearCacheOnLaunch` is on.
+    static func clearAllCachesOnLaunch() async {
+        await performClearAllCaches(respectInUseWindow: false)
+    }
+
+    private static func performClearAllCaches(respectInUseWindow: Bool) async {
+        #if os(macOS)
+        await EngineAudioCache.shared.removeAll()
+        #else
+        try? await AudioCache.shared.clear()
+        #endif
+        try? await ImageCache.shared.clear()
+        URLCache.shared.removeAllCachedResponses()
+
+        let cutoff: Date? = respectInUseWindow ? Date().addingTimeInterval(-inUseWindow) : nil
+        let qishuiDir = QishuiAudio.directory
+        let tempURLs = appDataLocations.filter { $0.kind == .temporary || $0.kind == .networkCache }.map(\.url)
+        _ = await Task.detached(priority: .utility) {
+            Self.remove([qishuiDir], keepingModifiedAfter: cutoff)
+            Self.remove(tempURLs, keepingModifiedAfter: cutoff, sparing: [qishuiDir])
+        }.value
+        await DownloadManager.shared.refreshCachedTracks()
+    }
 }
