@@ -1,55 +1,28 @@
 #if os(iOS)
 import SwiftUI
 
-/// The Mine tab: Sherry-style profile page (style/layout only, no Sherry code).
-///
-/// Logged in (fix4): a plain `ScrollView` on the system background —
-/// Apple Music account-page model: one neutral background, a centered
-/// identity header, grouped cards (stats, listening showcase, "发现",
-/// shortcuts). The avatar is a normal 88pt circle and never drives the
-/// page color; there is no avatar tint, no cover tint, no blue or purple
-/// anywhere. fix2/fix3 proved the tinted full-page background (a ZStack
-/// sibling with `.frame(maxWidth: .infinity, maxHeight: .infinity)`) lets
-/// the page lay out ~735pt wide on a 402pt phone, so the ZStack is gone
-/// entirely — the ScrollView is the root, exactly like Home/Library.
-/// Top padding is safe area + 16pt, centered 88pt circular avatar, 20pt
-/// bold nickname + VIP badge (9pt capsule, only when VIP data exists).
-/// The status bar follows the system background (no `.toolbarColorScheme`
-/// at all — forcing one on `.tabBar` killed the red selected tab, fix3).
-/// The stats live in one small opaque card (MeloX, maxWidth 340, 30pt
-/// dividers, unknown "—"). No nav bar, no settings gear, no pull-to-zoom
-/// (its only target, the tinted background, is gone).
-///
-/// Logged out: Apple Music-style light page — system large "我的" title,
-/// a centered `ContentUnavailableView` login card (Kugou primary, Qishui
-/// secondary), then the shortcuts. No fake avatar, no fake 0/0/0/– stats,
-/// no fake playlists; the stats row only renders when logged in, and an
-/// unknown "常听" shows "—", never 0.
-/// - Inside the page: a 4-cell stats card, the listening showcase (fix3:
-///   weekly true listening time from the local daily record, this week's
-///   top songs/artists from the Kugou ranking, a 7-day bar strip from the
-///   recent 500 plays, and a "today" closing row — playlists live in
-///   Library now, so Mine shows no playlist list; fix5: the hero shows
-///   BOTH the weekly real time and the all-time estimate as two big
-///   numbers, plus a 4-week heatmap), the "发现" honeycomb cluster
-///   (daily / play ranking / collections — its own prominent place, not
-///   settings-style rows), and shortcut rows (FM, downloads, cloud,
-///   settings, logout). Glass stays on popups/buttons/Tab Bar, not
-///   on list rows or cards (except the circular search button).
-///
-/// Avatar/nickname come from the platform login-time userinfo. For Kugou the
-/// page reads `KugouMusicAuth.shared` directly — NOT the AccountStore
-/// snapshot, which only syncs at bootstrap and goes stale when login happens
-/// afterwards. Qishui reads the AccountStore profile, which bootstrap refreshes
-/// through Qishui's real `refreshProfile` API. There is NO Kugou
-/// profile-refresh API (only Qishui has one); login-time data is the source.
-/// There is no avatar picker: the avatar is whatever the login returned.
+/// Filter categories for the Mine showcase buffet so the user can browse
+/// all cards or narrow down by theme with a sliding glass pill.
+private enum ShowcaseFilter: String, CaseIterable, Identifiable {
+    case all = "全部"
+    case rhythm = "节律"
+    case heatmap = "热力"
+    case ranking = "排行"
+
+    var id: String { rawValue }
+}
+
+/// The Mine tab: Apple Music account-page model on the neutral system
+/// background, elevated with scroll-driven card reveals, an audio-reactive
+/// breathing avatar halo, interactive charts, and Liquid Glass controls.
 struct MineView: View {
     @Binding var showLogin: Bool
     @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var player: PlayerService
     @ObservedObject private var kugouAuth = KugouMusicAuth.shared
     @ObservedObject private var recents = SidebarResources.recents
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showSettings = false
     /// Which provider the login card asks for. The card names its provider
@@ -71,9 +44,11 @@ struct MineView: View {
     @State private var displayedRingProgress: Double = 0
     /// Top safe-area inset, read from a GeometryReader in `.background`
     /// (a read-only probe: it measures without participating in layout).
-    /// 0 until the reader reports; the fallback below covers a reader
-    /// that never fires.
     @State private var topSafeArea: CGFloat = 0
+
+    @State private var selectedFilter: ShowcaseFilter = .all
+    @Namespace private var filterNamespace
+    @State private var playerPillTapTrigger = 0
 
     var body: some View {
         Group {
@@ -116,31 +91,29 @@ struct MineView: View {
 
     // MARK: - Logged out (Apple Music-style light page, no black header)
 
-    /// No fake avatar, no fake stats, no fake playlists: a centered login
-    /// card (MeloX's `ContentUnavailableView` login state) + the shortcuts
-    /// that work without an account. The large "我的" title is the system
-    /// one, so the status bar follows the system background for free.
     private var loggedOutBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 loginCard
                     .padding(.top, 32)
+                    .staggerAppear(index: 0)
                 VStack(spacing: 0) {
                     shortcutsSection
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
                 .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color.primary.opacity(0.04))
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(mineCardFill)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .stroke(Color.primary.opacity(0.08), lineWidth: 1)
                 )
                 .padding(.horizontal, 16)
                 .padding(.top, 24)
                 .padding(.bottom, 16)
+                .staggerAppear(index: 1)
                 PlayerClearanceSpacer()
             }
         }
@@ -150,6 +123,7 @@ struct MineView: View {
     private var loginCard: some View {
         ContentUnavailableView {
             Label("登录后同步你的音乐", systemImage: "person.crop.circle.badge.exclamationmark")
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
         } description: {
             Text("登录酷狗音乐，同步云端歌单、我喜欢和听歌排行；登录汽水音乐，同步抖音收藏的音乐。")
                 .frame(maxWidth: 300)
@@ -167,15 +141,6 @@ struct MineView: View {
     // MARK: - Logged in (neutral system background, Apple Music account-page model)
 
     private var loggedInBody: some View {
-        // fix4: the ScrollView IS the root — no ZStack, no full-page
-        // background sibling. 0.3.2/0.3.3 proved the tinted background (a
-        // ZStack sibling with .frame(maxWidth: .infinity, maxHeight:
-        // .infinity), added by fix2's d9ff267) lets the page lay out ~735pt
-        // wide on a 402pt phone: centered content at ~258-371pt instead of
-        // 201pt, bars 89pt instead of ~43pt, left-aligned text starting
-        // off-screen. fix3 removed the GeometryReader wrapper and the width
-        // did not change (~740 -> ~722-735pt), so the wrapper was not the
-        // cause. Home and Library are plain ScrollViews too; Mine now is.
         ScrollView {
             VStack(spacing: 20) {
                 headerContent(topPadding: (topSafeArea > 0 ? topSafeArea : 47) + 16)
@@ -189,13 +154,13 @@ struct MineView: View {
                     onHistory: { openRecents() },
                     onRanking: { openRanking() }
                 )
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.horizontal, 16)
+                .scrollCardReveal()
+
                 listeningShowcase
                     .padding(.horizontal, 16)
-                // fix5: 发现 has its own prominent place — a honeycomb
-                // cluster, not settings-style rows (the user asked why
-                // it lived inside Settings).
+
                 DiscoverHoneycombSection(
                     onDaily: { requireLogin { openDestination(.daily) } },
                     onRanking: { requireLogin { openDestination(.playRanking) } },
@@ -203,27 +168,35 @@ struct MineView: View {
                     showsRanking: account.provider.supports(.playRanking)
                 )
                 .padding(.horizontal, 16)
-                // fix6 展示合集（自选）: the user said the Mine page is
-                // too cluttered/messy and not good-looking enough — and
-                // told us to put ALL the better-looking pages and
-                // animations in, so she can keep a few / delete a few and
-                // arrange the layout later. So this is a buffet, not a
-                // choice: eight distinct, clearly-numbered options
-                // (MineShowcaseOptions.swift), each a separate view with
-                // its own data. Nothing here is the "chosen" design —
-                // the choice is hers next round.
+                .scrollCardReveal()
+
                 optionsShowcase
                     .padding(.horizontal, 16)
+
                 todayFooter
                     .padding(.horizontal, 16)
-                shortcutsSection
-                    .padding(.horizontal, 16)
+                    .scrollCardReveal()
+
+                VStack(spacing: 0) {
+                    shortcutsSection
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(mineCardFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+                )
+                .padding(.horizontal, 16)
+                .scrollCardReveal()
+
                 PlayerClearanceSpacer()
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
-        // Read-only safe-area probe: a GeometryReader in .background
-        // measures without participating in layout.
         .background {
             GeometryReader { proxy in
                 Color.clear
@@ -235,11 +208,30 @@ struct MineView: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    // MARK: - Header
+    // MARK: - Header (Parallax Pull-to-Stretch + Audio-Reactive Breathing Halo)
 
     private func headerContent(topPadding: CGFloat) -> some View {
-        VStack(spacing: 8) {
-            avatarView
+        VStack(spacing: 10) {
+            ZStack {
+                if !reduceMotion {
+                    avatarBreathingHalo
+                }
+                avatarView
+                    .overlay {
+                        Circle()
+                            .stroke(Theme.accent.opacity(player.isPlaying ? 0.55 : 0.18), lineWidth: 2)
+                    }
+                    .shadow(color: Theme.accent.opacity(player.isPlaying ? 0.24 : 0.08), radius: 14, x: 0, y: 6)
+            }
+            .visualEffect { content, proxy in
+                let minY = proxy.frame(in: .scrollView).minY
+                let pull = max(0, minY)
+                let scale = reduceMotion ? 1.0 : 1.0 + min(pull / 320, 0.18)
+                return content
+                    .scaleEffect(scale, anchor: .bottom)
+                    .offset(y: reduceMotion ? 0 : -pull * 0.15)
+            }
+
             HStack(spacing: 6) {
                 Text(displayNickname)
                     .font(.system(size: 20, weight: .bold))
@@ -252,14 +244,71 @@ struct MineView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Theme.accent, in: Capsule())
+                        .shimmerSweep(duration: 3.5)
+                        .clipShape(Capsule())
                 }
             }
+
+            liveStatusPill
         }
         .frame(maxWidth: .infinity)
         .padding(.top, topPadding)
-        // fix3: explicit horizontal bound so the centered header can never
-        // drift with its container again.
         .padding(.horizontal, 16)
+    }
+
+    private var avatarBreathingHalo: some View {
+        PhaseAnimator([false, true]) { expanded in
+            ZStack {
+                Circle()
+                    .stroke(
+                        Theme.accent.opacity(expanded ? (player.isPlaying ? 0.04 : 0.02) : (player.isPlaying ? 0.34 : 0.16)),
+                        lineWidth: player.isPlaying ? 2.5 : 1.5
+                    )
+                    .frame(width: 96, height: 96)
+                    .scaleEffect(expanded ? (player.isPlaying ? 1.30 : 1.16) : 0.98)
+                Circle()
+                    .fill(Theme.accent.opacity(expanded ? 0.02 : (player.isPlaying ? 0.12 : 0.05)))
+                    .frame(width: 92, height: 92)
+                    .scaleEffect(expanded ? 1.18 : 0.96)
+            }
+        } animation: { _ in
+            .easeInOut(duration: player.isPlaying ? 1.5 : 2.8)
+        }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private var liveStatusPill: some View {
+        if let track = player.currentTrack {
+            Button {
+                playerPillTapTrigger += 1
+                player.showNowPlaying = true
+            } label: {
+                HStack(spacing: 7) {
+                    MiniEqualizerBars(isPlaying: player.isPlaying, reduceMotion: reduceMotion)
+                    Text(track.name)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .compatGlass(interactive: true, in: Capsule())
+            }
+            .buttonStyle(.pressable)
+            .sensoryFeedback(.impact(weight: .light), trigger: playerPillTapTrigger)
+            .transition(.scale(scale: 0.9).combined(with: .opacity))
+        } else {
+            Text(account.provider.name)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.05), in: Capsule())
+        }
     }
 
     private var avatarView: some View {
@@ -352,9 +401,6 @@ struct MineView: View {
         }
     }
 
-    /// "常听" is the sum of the all-time ranking's play counts. There is no
-    /// local per-song play-count store and no Kugou total-plays endpoint;
-    /// the ranking list is the only play-count source.
     private func loadTotalPlays() async {
         guard account.provider.supports(.playRanking), account.isLoggedIn else {
             totalPlays = nil
@@ -376,11 +422,8 @@ struct MineView: View {
 
     // MARK: - Listening showcase (fix3)
 
-    /// Weekly goal for the hero ring (MeloX model: a visible target beats a
-    /// bare number). 7 hours a week.
     private static let weeklyGoalSeconds: TimeInterval = 7 * 3600
 
-    /// True listened seconds this week (local daily record, from v0.3.3 on).
     private var weekSeconds: TimeInterval {
         ListeningStatsStore.seconds(inLastDays: 7, of: listeningDays)
     }
@@ -389,21 +432,13 @@ struct MineView: View {
         ListeningStatsStore.streakDays(in: listeningDays)
     }
 
-    /// Estimated all-time listening: sum of ranking playCount x song
-    /// duration. Melodius is explicit that real listening time is actual
-    /// milliseconds played, not duration sums — this is shown ONLY with the
-    /// "估算" label and a footnote saying skips inflate it.
     private var estimatedAllTimeSeconds: TimeInterval? {
         guard let totalPlays, totalPlays > 0 else { return nil }
-        // Reuse the all-time records loaded for totalPlays when available;
-        // totalPlays itself is the sum of those same records' playCounts.
         return allTimeRecords.reduce(0) { $0 + TimeInterval($1.playCount) * $1.song.duration }
     }
 
     @State private var allTimeRecords: [PlayRecordItem] = []
 
-    /// Today, from the recent-500 plays (true count; minutes estimated
-    /// from durations unless the local record already has real seconds).
     private var todayPlayCount: Int {
         recents.value.filter { Calendar.current.isDateInToday($0.playedAt) }.count
     }
@@ -418,8 +453,6 @@ struct MineView: View {
         return Self.formatListeningDuration(estimated) + "（估算）"
     }
 
-    /// Plays per day for the last 7 days, from the recent-500 `playedAt`
-    /// stamps. Only valid inside that 500-play window — the caption says so.
     private var last7DayCounts: [Int] {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
@@ -447,10 +480,6 @@ struct MineView: View {
         return "\(minutes / 60) 小时 \(minutes % 60) 分钟"
     }
 
-    /// Hero + top songs + top artists. Only groups that have content render
-    /// (ShoutKit rule); the hero itself always renders because the weekly
-    /// goal ring is meaningful even at 0 — with copy that says the count
-    /// starts with this update.
     private var listeningShowcase: some View {
         VStack(alignment: .leading, spacing: 16) {
             ListeningHeroCard(
@@ -460,6 +489,7 @@ struct MineView: View {
                 streakDays: streakDays,
                 last7DayCounts: last7DayCounts
             )
+            .scrollCardReveal()
             .onAppear {
                 withAnimation(.easeInOut(duration: 1.2)) {
                     displayedWeekSeconds = weekSeconds
@@ -480,26 +510,23 @@ struct MineView: View {
             }
             if !weekRecords.isEmpty {
                 WeekTopSongsCard(records: Array(weekRecords.prefix(3))) { openRanking() }
+                    .scrollCardReveal()
             }
             if !topArtistsByPlays.isEmpty {
                 TopArtistsCard(entries: topArtistsByPlays)
+                    .scrollCardReveal()
             }
-            // fix5: 4-week heatmap from the real local day record — only
-            // once there is at least one day of data.
             if !listeningDays.isEmpty {
                 ListeningHeatmapCard(days: listeningDays)
+                    .scrollCardReveal()
             }
         }
     }
 
     // MARK: - fix6 展示合集（自选）
 
-    /// fix6: the buffet. Each option is gated on its own data (ShoutKit
-    /// rule: only render groups with content) — an option with no data
-    /// simply doesn't appear, which is also how she'll see which ones
-    /// need more listening history before they mean anything.
     private var optionsShowcase: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("更多展示 · 自选")
                     .font(.system(size: 20, weight: .bold))
@@ -509,28 +536,83 @@ struct MineView: View {
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 4)
-            if !recents.value.isEmpty {
-                OptionListeningClockView(hourCounts: hourCounts24, peakHour: peakHour)
-                OptionWeekdayHourHeatmapView(counts: weekdayHourCounts)
-            }
-            if !listeningDays.isEmpty {
-                OptionYearHeatmapView(days: listeningDays)
-                OptionStreakCalendarView(days: listeningDays, streakDays: streakDays)
-                OptionMonthCompareView(thisMonthSeconds: monthSeconds.this, lastMonthSeconds: monthSeconds.last)
-            }
-            if !weekRecords.isEmpty {
-                OptionTopSongsCarouselView(records: Array(weekRecords.prefix(5))) { openRanking() }
-                if let topRecord = weekRecords.first {
-                    OptionVinylTopSongView(record: topRecord)
+
+            showcaseFilterBar
+
+            Group {
+                if !recents.value.isEmpty && (selectedFilter == .all || selectedFilter == .rhythm) {
+                    OptionListeningClockView(hourCounts: hourCounts24, peakHour: peakHour)
+                        .scrollCardReveal()
                 }
-                OptionWrappedReportView(
-                    weekDurationText: Self.formatListeningDuration(weekSeconds),
-                    totalDurationText: estimatedAllTimeSeconds == nil ? nil : Self.formatListeningDuration(estimatedAllTimeSeconds ?? 0),
-                    topSongName: weekRecords.first?.song.name ?? "",
-                    topArtistName: topArtistsByPlays.first?.name ?? ""
-                )
+                if !recents.value.isEmpty && (selectedFilter == .all || selectedFilter == .heatmap) {
+                    OptionWeekdayHourHeatmapView(counts: weekdayHourCounts)
+                        .scrollCardReveal()
+                }
+                if !listeningDays.isEmpty && (selectedFilter == .all || selectedFilter == .heatmap) {
+                    OptionYearHeatmapView(days: listeningDays)
+                        .scrollCardReveal()
+                }
+                if !listeningDays.isEmpty && (selectedFilter == .all || selectedFilter == .rhythm) {
+                    OptionStreakCalendarView(days: listeningDays, streakDays: streakDays)
+                        .scrollCardReveal()
+                    OptionMonthCompareView(thisMonthSeconds: monthSeconds.this, lastMonthSeconds: monthSeconds.last)
+                        .scrollCardReveal()
+                }
+                if !weekRecords.isEmpty && (selectedFilter == .all || selectedFilter == .ranking) {
+                    OptionTopSongsCarouselView(records: Array(weekRecords.prefix(5))) { openRanking() }
+                        .scrollCardReveal()
+                    if let topRecord = weekRecords.first {
+                        OptionVinylTopSongView(record: topRecord)
+                            .scrollCardReveal()
+                    }
+                    OptionWrappedReportView(
+                        weekDurationText: Self.formatListeningDuration(weekSeconds),
+                        totalDurationText: estimatedAllTimeSeconds == nil ? nil : Self.formatListeningDuration(estimatedAllTimeSeconds ?? 0),
+                        topSongName: weekRecords.first?.song.name ?? "",
+                        topArtistName: topArtistsByPlays.first?.name ?? ""
+                    )
+                    .scrollCardReveal()
+                }
+            }
+            .transition(.asymmetric(
+                insertion: .opacity.combined(with: .scale(scale: 0.96)),
+                removal: .opacity
+            ))
+        }
+    }
+
+    private var showcaseFilterBar: some View {
+        HStack(spacing: 6) {
+            ForEach(ShowcaseFilter.allCases) { filter in
+                let isSelected = selectedFilter == filter
+                Button {
+                    withAnimation(AppAnimation.spring) {
+                        selectedFilter = filter
+                    }
+                } label: {
+                    Text(filter.rawValue)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .white : .secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(Theme.accent)
+                                    .matchedGeometryEffect(id: "showcase-filter-pill", in: filterNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
             }
         }
+        .padding(4)
+        .background(mineCardFill, in: Capsule())
+        .overlay(
+            Capsule().stroke(Color.primary.opacity(0.06), lineWidth: 1)
+        )
+        .sensoryFeedback(.selection, trigger: selectedFilter)
     }
 
     /// Recent-500 plays bucketed by hour of day (0..23). Drives option 1.
@@ -586,13 +668,17 @@ struct MineView: View {
 
     /// iKoda closing row: today at the foot of the page.
     private var todayFooter: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(todayPlayCount > 0 ? Theme.accent : Color.secondary.opacity(0.4))
+                .frame(width: 7, height: 7)
             Image(systemName: "calendar")
                 .foregroundStyle(Theme.accent)
             if todayPlayCount > 0 {
                 Text("今天听了 \(todayPlayCount) 首")
-                    .font(.footnote)
+                    .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
                 if !todaySecondsText.isEmpty {
                     Text("· \(todaySecondsText)")
                         .font(.footnote)
@@ -661,9 +747,10 @@ struct MineView: View {
                         Spacer()
                     }
                     .padding(.vertical, 12)
+                    .padding(.horizontal, 4)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(InteractiveRowStyle(cornerRadius: 12))
             }
         }
     }
@@ -684,9 +771,42 @@ struct MineView: View {
                     .foregroundStyle(.tertiary)
             }
             .padding(.vertical, 12)
+            .padding(.horizontal, 4)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(InteractiveRowStyle(cornerRadius: 12))
+    }
+}
+
+/// Three-bar animated equalizer for the Mine live status pill.
+private struct MiniEqualizerBars: View {
+    let isPlaying: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(0..<3, id: \.self) { index in
+                equalizerBar(index: index)
+            }
+        }
+        .frame(width: 12, height: 12)
+    }
+
+    @ViewBuilder
+    private func equalizerBar(index: Int) -> some View {
+        if isPlaying && !reduceMotion {
+            PhaseAnimator([false, true]) { tall in
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(Theme.accent)
+                    .frame(width: 2.5, height: tall ? [11, 8, 12][index] : [4, 11, 5][index])
+            } animation: { _ in
+                .easeInOut(duration: 0.36 + Double(index) * 0.11)
+            }
+        } else {
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .fill(Theme.accent)
+                .frame(width: 2.5, height: [5, 9, 6][index])
+        }
     }
 }
 

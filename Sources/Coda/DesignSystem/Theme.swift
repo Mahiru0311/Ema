@@ -229,10 +229,21 @@ enum AppAnimation {
 }
 
 extension View {
-    /// Fade/slide a list row in with the shared stagger; with Reduce Motion
-    /// on it is a plain in-place fade (see AppAnimation.listAppear).
+    /// Fade/slide/scale a list row or card in with the shared stagger; with
+    /// Reduce Motion on it is a plain in-place fade (see AppAnimation.listAppear).
     func staggerAppear(index: Int) -> some View {
         modifier(StaggerAppearModifier(index: index))
+    }
+
+    /// Scroll-driven fluid reveal: cards gently scale, lift, and fade into
+    /// focus as they enter the scroll viewport (120Hz native scrollTransition).
+    func scrollCardReveal() -> some View {
+        modifier(ScrollCardRevealModifier())
+    }
+
+    /// Subtle diagonal sheen sweep for highlight badges and share cards.
+    func shimmerSweep(active: Bool = true, duration: Double = 3.2) -> some View {
+        modifier(ShimmerSweepModifier(active: active, duration: duration))
     }
 
     /// `scrollClipDisabled` is iOS 17 / macOS 14; both floors are above it.
@@ -261,8 +272,59 @@ private struct StaggerAppearModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(appeared ? 1 : 0)
+            .offset(y: reduceMotion ? 0 : (appeared ? 0 : 12))
+            .scaleEffect(reduceMotion ? 1 : (appeared ? 1 : 0.97))
             .animation(AppAnimation.listAppear(for: index, reducedMotion: reduceMotion), value: appeared)
             .onAppear { appeared = true }
+    }
+}
+
+private struct ScrollCardRevealModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content.scrollTransition(.animated(.spring(response: 0.48, dampingFraction: 0.84)).threshold(.visible(0.12))) { view, phase in
+                view
+                    .opacity(phase.isIdentity ? 1 : 0.42)
+                    .scaleEffect(phase.isIdentity ? 1 : 0.94, anchor: .center)
+                    .offset(y: phase.isIdentity ? 0 : (phase == .bottomTrailing ? 22 : -10))
+            }
+        }
+    }
+}
+
+private struct ShimmerSweepModifier: ViewModifier {
+    let active: Bool
+    let duration: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sweeping = false
+
+    func body(content: Content) -> some View {
+        if active && !reduceMotion {
+            content
+                .overlay {
+                    GeometryReader { proxy in
+                        LinearGradient(
+                            colors: [.clear, .white.opacity(0.22), .clear],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .frame(width: max(proxy.size.width * 0.45, 60))
+                        .rotationEffect(.degrees(18))
+                        .offset(x: sweeping ? proxy.size.width * 1.4 : -proxy.size.width * 0.8)
+                        .animation(.easeInOut(duration: duration).repeatForever(autoreverses: false), value: sweeping)
+                    }
+                    .allowsHitTesting(false)
+                }
+                .onAppear {
+                    DispatchQueue.main.async { sweeping = true }
+                }
+        } else {
+            content
+        }
     }
 }
 

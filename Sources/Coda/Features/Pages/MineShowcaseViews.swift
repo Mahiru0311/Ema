@@ -15,24 +15,24 @@ var mineCardFill: Color {
     #endif
 }
 
+/// Shared tactile press style for Mine interactive tiles & stat cells.
+private struct MineTactilePressStyle: ButtonStyle {
+    var pressScale: CGFloat = 0.94
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? pressScale : 1.0)
+            .opacity(configuration.isPressed ? 0.82 : 1.0)
+            .animation(reduceMotion ? nil : AppAnimation.snappy, value: configuration.isPressed)
+    }
+}
+
 /// The Mine page's showcase pieces as pure views (fix4).
 ///
-/// Why extracted: the 0.3.2/0.3.3 Mine page laid its content out ~735pt wide
-/// on a 402pt phone — bars 89pt instead of ~43pt, the stats card and the
-/// avatar centered at ~258-371pt instead of 201pt, left-aligned text
-/// starting off-screen. The page-level cause was the ZStack-sibling
-/// background (see MineView.swift); the amplifier was this showcase, whose
-/// seven flexible bars divide whatever width they are proposed. These views
-/// take plain values only (no stores, no network, no palette), so the layout
-/// contract — "divide the width you are given, never force your own" — is
-/// testable on macOS with NSHostingView
-/// (Tests/CodaCoreTests/MineLayoutRegressionTests.swift).
-///
 /// Neutral by design: plain `secondarySystemBackground` cards on the system
-/// background. No avatar/cover tint anywhere on this page (the Top-1 cover
-/// tint could be any color, including blue — the user asked why the page
-/// was blue, so the tint is gone, not re-tuned). The only color is the app
-/// accent #FA2D48 (ring, bars, flame), never blue or purple.
+/// background. No avatar/cover tint anywhere on this page; the only color
+/// is the app accent #FA2D48 (ring, bars, flame), never blue or purple.
 struct MineStatsCard: View {
     let liked: Int
     let playlists: Int
@@ -43,6 +43,8 @@ struct MineStatsCard: View {
     let onPlaylists: () -> Void
     let onHistory: () -> Void
     let onRanking: () -> Void
+
+    @State private var tapTrigger = 0
 
     var body: some View {
         HStack(spacing: 0) {
@@ -61,48 +63,101 @@ struct MineStatsCard: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(Color.primary.opacity(0.08), lineWidth: 1)
         )
+        .sensoryFeedback(.selection, trigger: tapTrigger)
     }
 
     private func statCell(title: String, value: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            tapTrigger += 1
+            action()
+        } label: {
             VStack(spacing: 2) {
                 Text(value)
                     .font(.headline)
                     .monospacedDigit()
+                    .contentTransition(.numericText())
                     .foregroundStyle(.primary)
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MineTactilePressStyle(pressScale: 0.92))
     }
 }
 
 /// Seven daily bars (iKoda "today + week" model, Melodius intensity
-/// buckets): counts per day, accent opacity by intensity. The bars are
-/// flexible (`maxWidth: .infinity`) on purpose — they must divide the card
-/// width they are given. They must never receive an unbounded proposal:
-/// on the 0.3.3 screenshot they divided ~671pt and rendered 89pt each.
+/// buckets): counts per day, accent opacity by intensity.
+/// Bars spring up from the bottom in a staggered wave, and tapping any bar
+/// reveals a floating count pill via `.overlay` (preserving the exact 55pt
+/// layout height pinned by `MineLayoutRegressionTests`).
 struct WeekBarStrip: View {
     /// Exactly 7 counts, oldest first.
     let counts: [Int]
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var barsAppeared = false
+    @State private var selectedIndex: Int?
+
     var body: some View {
+        let maxCount = max(counts.max() ?? 0, 1)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 6) {
                 ForEach(Array(counts.enumerated()), id: \.offset) { index, count in
-                    let maxCount = max(counts.max() ?? 0, 1)
                     let fraction = Double(count) / Double(maxCount)
+                    let isSelected = selectedIndex == index
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Theme.accent.opacity(count == 0 ? 0.12 : 0.35 + 0.65 * fraction))
+                        .fill(
+                            Theme.accent.opacity(
+                                isSelected
+                                    ? 1.0
+                                    : (count == 0 ? 0.12 : 0.35 + 0.65 * fraction)
+                            )
+                        )
                         .frame(maxWidth: .infinity)
                         .frame(height: max(6, 36 * fraction))
-                        .staggerAppear(index: index)
+                        .scaleEffect(
+                            x: isSelected ? 1.08 : 1.0,
+                            y: barsAppeared ? 1.0 : 0.08,
+                            anchor: .bottom
+                        )
+                        .animation(
+                            reduceMotion
+                                ? nil
+                                : .spring(response: 0.48, dampingFraction: 0.72)
+                                    .delay(Double(index) * 0.045),
+                            value: barsAppeared
+                        )
+                        .animation(reduceMotion ? nil : AppAnimation.snappy, value: isSelected)
+                        .overlay(alignment: .top) {
+                            if isSelected {
+                                Text("\(count) 次")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Theme.accent, in: Capsule())
+                                    .fixedSize()
+                                    .offset(y: -22)
+                                    .transition(.scale(scale: 0.75).combined(with: .opacity))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(AppAnimation.snappy) {
+                                selectedIndex = (selectedIndex == index) ? nil : index
+                            }
+                        }
                 }
             }
             .frame(height: 36)
+            .sensoryFeedback(.selection, trigger: selectedIndex)
+            .onAppear {
+                DispatchQueue.main.async { barsAppeared = true }
+            }
             Text("最近 7 天播放 · 基于最近 500 条记录")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -112,14 +167,6 @@ struct WeekBarStrip: View {
 
 /// The listening hero card: this week's true listening time AND the
 /// all-time total, side by side in one Replay-style card (fix5).
-///
-/// All numbers arrive pre-computed (MineView owns the stores and the
-/// animation state); the card only lays them out. `weekDurationText` is
-/// the already-formatted true week time; `totalDurationText` is the
-/// formatted all-time estimate or nil — it is shown ONLY with the "估算"
-/// pill and the footnote saying skips inflate it (Melodius rule: real
-/// listening time is actual milliseconds played, never a duration sum
-/// presented as truth).
 struct ListeningHeroCard: View {
     let weekDurationText: String
     /// Formatted all-time estimate, or nil when there is nothing to estimate.
@@ -128,6 +175,15 @@ struct ListeningHeroCard: View {
     let ringProgress: Double
     let streakDays: Int
     let last7DayCounts: [Int]
+
+    private var ringGradient: AngularGradient {
+        AngularGradient(
+            colors: [Theme.accentDeep, Theme.accent, Color(red: 1.0, green: 0.44, blue: 0.50)],
+            center: .center,
+            startAngle: .degrees(0),
+            endAngle: .degrees(360)
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -151,11 +207,12 @@ struct ListeningHeroCard: View {
                 VStack(spacing: 6) {
                     ZStack {
                         Circle()
-                            .stroke(Theme.accent.opacity(0.15), lineWidth: 7)
+                            .stroke(Theme.accent.opacity(0.14), lineWidth: 7)
                         Circle()
                             .trim(from: 0, to: ringProgress)
-                            .stroke(Theme.accent, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                            .stroke(ringGradient, style: StrokeStyle(lineWidth: 7, lineCap: .round))
                             .rotationEffect(.degrees(-90))
+                            .shadow(color: Theme.accent.opacity(ringProgress > 0.05 ? 0.30 : 0), radius: 5)
                             .animation(.easeInOut(duration: 1.2), value: ringProgress)
                         Text("\(Int((ringProgress * 100).rounded()))%")
                             .font(.system(size: 13, weight: .bold))
@@ -199,6 +256,7 @@ struct ListeningHeroCard: View {
                 HStack(spacing: 6) {
                     Image(systemName: "flame.fill")
                         .foregroundStyle(Theme.accent)
+                        .symbolEffect(.bounce, value: streakDays)
                     Text("连续听歌 \(streakDays) 天")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.primary)
@@ -215,6 +273,10 @@ struct ListeningHeroCard: View {
         .background {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(mineCardFill)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
         }
     }
 }
@@ -242,9 +304,18 @@ struct WeekTopSongsCard: View {
             ForEach(Array(records.enumerated()), id: \.element.song.id) { index, record in
                 Button(action: onOpenRanking) {
                     HStack(spacing: 12) {
-                        CachedAsyncImage(url: record.song.album.picUrl?.resizedImageURL(88), animated: false)
-                            .frame(width: 44, height: 44)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        ZStack(alignment: .topLeading) {
+                            CachedAsyncImage(url: record.song.album.picUrl?.resizedImageURL(88), animated: false)
+                                .frame(width: 44, height: 44)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            Text("\(index + 1)")
+                                .font(.system(size: 10, weight: .black))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .frame(width: 16, height: 16)
+                                .background(index == 0 ? Theme.accent : Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .offset(x: -3, y: -3)
+                        }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(record.song.name)
                                 .font(Theme.Typography.cardTitle)
@@ -257,14 +328,21 @@ struct WeekTopSongsCard: View {
                         }
                         Spacer()
                         Text("\(record.playCount) 次")
-                            .font(.footnote)
+                            .font(.footnote.weight(.medium))
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(index == 0 ? Theme.accent : .secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                (index == 0 ? Theme.accent.opacity(0.10) : Color.primary.opacity(0.05)),
+                                in: Capsule()
+                            )
                     }
                     .padding(.vertical, 4)
+                    .padding(.horizontal, 4)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(InteractiveRowStyle(cornerRadius: 12))
                 .staggerAppear(index: index)
             }
         }
@@ -273,12 +351,14 @@ struct WeekTopSongsCard: View {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(mineCardFill)
         }
+        .overlay {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+        }
     }
 }
 
 /// Top artists by play count this week (aggregated from the ranking).
-/// The caption says the aggregation basis; counts and durations are never
-/// mixed (Melodius rule).
 struct TopArtistsCard: View {
     let entries: [(name: String, plays: Int)]
 
@@ -290,10 +370,14 @@ struct TopArtistsCard: View {
             ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
                 HStack(spacing: 12) {
                     Text("\(index + 1)")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 24)
+                        .foregroundStyle(index == 0 ? .white : Theme.accent)
+                        .frame(width: 24, height: 24)
+                        .background(
+                            index == 0 ? Theme.accent : Theme.accent.opacity(0.12),
+                            in: Circle()
+                        )
                     Text(entry.name)
                         .font(Theme.Typography.cardTitle)
                         .foregroundStyle(.primary)
@@ -316,24 +400,25 @@ struct TopArtistsCard: View {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(mineCardFill)
         }
+        .overlay {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+        }
     }
 }
 
 /// fix5: 发现 gets its own prominent place on the Mine page — a honeycomb
-/// cluster, not settings-style rows (the user asked why it lived inside
-/// Settings). Three real destinations as large glass circles in
-/// hex-staggered rows: the middle tile drops half a step, the Apple Watch
-/// honeycomb packing (HexGrid `Layout` hex math + WatchSpringboard
-/// center-magnification idea, own implementation — no borrowed code).
-/// Tiles spring in one after another (40–60ms stagger, apple-ui-craft
-/// rule) and shrink to 0.9 while pressed with a spring. No blue/purple
-/// anywhere; accent only.
+/// cluster with Apple Watch-style spring press, gentle floating bobbing,
+/// symbol bounce, and haptic feedback.
 struct DiscoverHoneycombSection: View {
     let onDaily: () -> Void
     let onRanking: () -> Void
     let onCollections: () -> Void
     /// Whether the ranking tile renders (provider supports playRanking).
     let showsRanking: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var tapCounts: [Int: Int] = [:]
 
     private struct Tile {
         let title: String
@@ -358,24 +443,38 @@ struct DiscoverHoneycombSection: View {
                 .padding(.horizontal, 14)
             HStack(alignment: .top, spacing: 28) {
                 ForEach(Array(tiles.enumerated()), id: \.offset) { index, tile in
-                    Button(action: tile.action) {
+                    let trigger = tapCounts[index, default: 0]
+                    Button {
+                        tapCounts[index, default: 0] += 1
+                        tile.action()
+                    } label: {
                         VStack(spacing: 8) {
                             ZStack {
+                                Circle()
+                                    .fill(Theme.accent.opacity(0.08))
+                                    .frame(width: 68, height: 68)
                                 Image(systemName: tile.icon)
                                     .font(.system(size: 28, weight: .medium))
                                     .foregroundStyle(Theme.accent)
+                                    .symbolEffect(.bounce, value: trigger)
                             }
                             .frame(width: 84, height: 84)
-                            .compatGlass(in: Circle())
+                            .compatGlass(interactive: true, in: Circle())
                             Text(tile.title)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(.primary)
                         }
                     }
                     .buttonStyle(HoneycombPressStyle())
+                    .sensoryFeedback(.impact(weight: .medium), trigger: trigger)
                     // Hex stagger: odd tiles drop half a step, like the
                     // Watch honeycomb's offset rows.
                     .padding(.top, index % 2 == 1 ? 26 : 0)
+                    .phaseAnimator([false, true]) { content, floating in
+                        content.offset(y: reduceMotion ? 0 : (floating ? (index % 2 == 0 ? -3 : 3) : 0))
+                    } animation: { _ in
+                        .easeInOut(duration: 2.4 + Double(index) * 0.35)
+                    }
                     .staggerAppear(index: index)
                 }
             }
@@ -385,21 +484,20 @@ struct DiscoverHoneycombSection: View {
 }
 
 /// Spring press for honeycomb tiles (Apple Watch tile feel): shrink to
-/// 0.9 while pressed, spring back on release.
+/// 0.88 while pressed, spring back on release.
 private struct HoneycombPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
-            .animation(AppAnimation.snappy, value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.88 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.62), value: configuration.isPressed)
     }
 }
 
-/// fix5: 4-week listening heatmap (HeatmapKit / Melodius idea, own
-/// implementation): 28 days of real listened minutes from the local day
-/// map, intensity buckets in the accent red. Pure view over the day map —
-/// keys are `yyyy-MM-dd` (ListeningStatsStore.dayKey). Days with no record
-/// are the faintest cell; the card only renders when the map is
-/// non-empty (MineView gates it), so an empty heatmap never shows.
+/// fix5: 4-week listening heatmap (28 days of real listened minutes).
+/// Animated at the week-row level (4 staggered rows instead of 28 per-cell
+/// modifiers) for 120Hz scroll performance.
 struct ListeningHeatmapCard: View {
     /// Day key (`yyyy-MM-dd`) -> real listened seconds.
     let days: [String: TimeInterval]
@@ -433,14 +531,14 @@ struct ListeningHeatmapCard: View {
             VStack(spacing: 6) {
                 ForEach(Array(weeks.enumerated()), id: \.offset) { weekIndex, week in
                     HStack(spacing: 6) {
-                        ForEach(Array(week.enumerated()), id: \.offset) { dayIndex, date in
+                        ForEach(Array(week.enumerated()), id: \.offset) { _, date in
                             RoundedRectangle(cornerRadius: 3, style: .continuous)
                                 .fill(Theme.accent.opacity(intensity(for: date)))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 12)
-                                .staggerAppear(index: weekIndex * 7 + dayIndex)
                         }
                     }
+                    .staggerAppear(index: weekIndex)
                 }
             }
             Text("近 4 周 · 颜色越深听得越多")
@@ -451,6 +549,10 @@ struct ListeningHeatmapCard: View {
         .background {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(mineCardFill)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
         }
     }
 }

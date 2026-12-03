@@ -25,7 +25,9 @@ struct InteractiveCardStyle: ButtonStyle {
             .scrollAwareHover { isHovering = $0 }
         #else
         configuration.label
-            .opacity(configuration.isPressed ? 0.8 : 1.0)
+            .scaleEffect(configuration.isPressed ? pressScale : 1.0)
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .animation(AppAnimation.snappy, value: configuration.isPressed)
         #endif
     }
 }
